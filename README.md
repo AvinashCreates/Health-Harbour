@@ -21,35 +21,160 @@ limitations. The source-level review is in
 [SECURITY_ASSESSMENT.md](./SECURITY_ASSESSMENT.md); it is not a substitute for
 a live ZAP scan.
 
-## Run locally
+## Download and run locally
 
-Requirements: Python 3.10+ and Node.js 18+.
+These instructions start an isolated local demo using SQLite, local
+authentication, and local FHIR mode. They use a dedicated
+`backend/healthharbor-demo.db` file and API port `8002`, so the frontend does
+not accidentally connect to a separate Docker backend on port `8000`.
+
+Use a **fresh extracted checkout** for the demo. Do not point these commands at
+a database that contains data you need to preserve. The migration and seed
+steps create schema and synthetic records in the dedicated demo database.
+
+### Windows (PowerShell)
+
+Install the prerequisites from an elevated or regular PowerShell window:
+
+```powershell
+winget install --exact --id Python.Python.3.12
+winget install --exact --id OpenJS.NodeJS.LTS
+```
+
+Close and reopen PowerShell after installation. Download the GitHub ZIP, then
+extract it to a new folder:
+
+```powershell
+$zip = Join-Path $env:TEMP "Health-Harbour-main.zip"
+$extractTo = Join-Path $HOME "Downloads\Health-Harbour-extracted"
+
+Invoke-WebRequest `
+  -Uri "https://github.com/AvinashCreates/Health-Harbour/archive/refs/heads/main.zip" `
+  -OutFile $zip
+New-Item -ItemType Directory -Force -Path $extractTo | Out-Null
+Expand-Archive -LiteralPath $zip -DestinationPath $extractTo
+Set-Location (Join-Path $extractTo "Health-Harbour-main")
+```
+
+If that extraction folder already contains a checkout, choose a new empty
+`$extractTo` directory rather than extracting over it.
+
+In **PowerShell terminal 1**, prepare the backend and its fresh demo database:
+
+```powershell
+Set-Location "$HOME\Downloads\Health-Harbour-extracted\Health-Harbour-main\backend"
+py -3.12 -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+$env:DATABASE_URL = "sqlite:///./healthharbor-demo.db"
+$env:APP_ENV = "development"
+$env:AUTH_PROVIDER = "local"
+$env:FHIR_MODE = "local"
+$env:FABRIC_ENABLED = "false"
+alembic upgrade head
+
+$securePassword = Read-Host "Choose a local demo password" -AsSecureString
+$env:DEMO_SEED_PASSWORD = [System.Net.NetworkCredential]::new("", $securePassword).Password
+python seed.py
+Remove-Item Env:DEMO_SEED_PASSWORD
+
+uvicorn main:app --host 127.0.0.1 --port 8002
+```
+
+Keep terminal 1 open. Open **PowerShell terminal 2** for the frontend:
+
+```powershell
+Set-Location "$HOME\Downloads\Health-Harbour-extracted\Health-Harbour-main\frontend"
+npm ci
+$env:VITE_API_BASE = "http://127.0.0.1:8002"
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+### Arch Linux
+
+Install the required tools and the Python version compatible with the pinned
+backend dependencies:
 
 ```bash
-# Terminal 1: API
-cd backend
-python -m venv .venv
+sudo pacman -S --needed curl unzip nodejs npm uv
+uv python install 3.12
+```
+
+Download and extract the GitHub ZIP into a new directory:
+
+```bash
+cd ~/Downloads
+curl -fL \
+  https://github.com/AvinashCreates/Health-Harbour/archive/refs/heads/main.zip \
+  -o Health-Harbour-main.zip
+mkdir -p Health-Harbour-extracted
+unzip -q Health-Harbour-main.zip -d Health-Harbour-extracted
+cd Health-Harbour-extracted/Health-Harbour-main
+```
+
+Use a new, empty `Health-Harbour-extracted` directory if one from an earlier
+download already exists.
+
+In **terminal 1**, prepare and start the backend:
+
+```bash
+cd ~/Downloads/Health-Harbour-extracted/Health-Harbour-main/backend
+uv venv --python 3.12 .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
+
+export DATABASE_URL="sqlite:///./healthharbor-demo.db"
+export APP_ENV=development
+export AUTH_PROVIDER=local
+export FHIR_MODE=local
+export FABRIC_ENABLED=false
 alembic upgrade head
-# Enter a strong local-only demo password when prompted; it is not printed.
-read -rsp "Local demo seed password: " DEMO_SEED_PASSWORD; printf '\n'
+
+read -rsp "Choose a local demo password: " DEMO_SEED_PASSWORD
+printf '\n'
 export DEMO_SEED_PASSWORD
 python seed.py
 unset DEMO_SEED_PASSWORD
-uvicorn main:app --reload
 
-# Terminal 2: React app
-cd frontend
-cp .env.example .env
-npm ci
-npm run dev
+uvicorn main:app --host 127.0.0.1 --port 8002
 ```
 
-Open http://localhost:5173. API documentation is at
-http://localhost:8000/docs. The local demo users share the password you
-entered for `DEMO_SEED_PASSWORD`; the seed script does not use or print a
-default password:
+Keep terminal 1 open. Open **terminal 2** for the frontend:
+
+```bash
+cd ~/Downloads/Health-Harbour-extracted/Health-Harbour-main/frontend
+npm ci
+export VITE_API_BASE=http://127.0.0.1:8002
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+### Open and verify the app
+
+Open **http://127.0.0.1:5173** in a browser. The API documentation is at
+**http://127.0.0.1:8002/docs**.
+
+On Windows, check backend status from a third PowerShell terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8002/health/live
+Invoke-RestMethod http://127.0.0.1:8002/health/ready
+```
+
+On Arch Linux, check backend status from a third terminal:
+
+```bash
+curl -fsS http://127.0.0.1:8002/health/live
+curl -fsS http://127.0.0.1:8002/health/ready
+```
+
+The local demo users share the password entered at the hidden
+`DEMO_SEED_PASSWORD` prompt. The password must be 16–72 UTF-8 bytes and include
+uppercase, lowercase, numeric, and special characters. The seed script does
+not print or provide a default password:
 
 | Role | Email |
 |---|---|
