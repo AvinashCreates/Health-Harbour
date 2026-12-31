@@ -2,7 +2,7 @@ from datetime import datetime
 from math import isfinite
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 RoleLiteral = Literal["patient", "doctor", "lab", "lab_technician", "lab_supervisor", "admin"]
 FHIRResourceType = Literal[
@@ -173,6 +173,163 @@ class ConsentOut(BaseModel):
     is_active: bool
 
 
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    event_type: str
+    title: str
+    message: str
+    target_section: str
+    created_at: datetime
+    read_at: datetime | None = None
+
+
+class ReferralCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient_id: str = Field(min_length=1, max_length=255)
+    source_organization_id: str = Field(min_length=1, max_length=255)
+    target_provider_id: str = Field(min_length=1, max_length=255)
+    target_organization_id: str = Field(min_length=1, max_length=255)
+    reason: str = Field(min_length=3, max_length=1000, strip_whitespace=True)
+    resource_types: List[FHIRResourceType] = Field(min_length=1, max_length=8)
+    duration_days: int = Field(default=7, ge=1, le=30)
+
+
+class ReferralDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["APPROVED", "REJECTED"]
+    response_reason: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
+
+
+class ReferralOut(BaseModel):
+    id: str
+    patient_id: str
+    patient_name: str
+    source_provider_id: str
+    source_provider_name: str
+    source_organization_id: str
+    source_organization_name: str
+    target_provider_id: str
+    target_provider_name: str
+    target_organization_id: str
+    target_organization_name: str
+    reason: str
+    resource_types: List[str]
+    duration_days: int
+    status: str
+    consent_id: str | None = None
+    response_reason: str | None = None
+    requested_at: datetime
+    responded_at: datetime | None = None
+
+
+class AppointmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider_id: str = Field(min_length=1, max_length=64)
+    organization_id: str = Field(min_length=1, max_length=64)
+    scheduled_at: datetime
+    duration_minutes: int = Field(default=30, ge=15, le=120)
+    reason: str = Field(min_length=3, max_length=1000, strip_whitespace=True)
+
+
+class AppointmentDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["ACCEPTED", "DECLINED"]
+    response_reason: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
+
+
+class AppointmentReschedule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scheduled_at: datetime
+
+
+class AppointmentRescheduleDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["ACCEPTED", "DECLINED"]
+    response_reason: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
+
+
+class AppointmentCancellation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=1000, strip_whitespace=True)
+
+
+class AppointmentOut(BaseModel):
+    id: str
+    patient_id: str
+    patient_name: str
+    provider_id: str
+    provider_name: str
+    organization_id: str
+    organization_name: str
+    scheduled_at: datetime
+    proposed_at: datetime | None
+    proposed_by_id: str | None
+    duration_minutes: int
+    reason: str
+    status: str
+    response_reason: str | None
+    cancellation_reason: str | None
+    requested_at: datetime
+    responded_at: datetime | None
+
+
+class MedicationReviewFlagCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    flag_type: Literal["POSSIBLE_DUPLICATE", "OUTDATED", "OTHER"]
+    patient_note: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
+
+
+class MedicationReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    response: str = Field(min_length=3, max_length=1000, strip_whitespace=True)
+
+
+class MedicationReviewFlagOut(BaseModel):
+    id: str
+    prescription_id: str
+    patient_id: str
+    patient_name: str
+    provider_id: str
+    medication_name: str
+    dosage: str
+    status: str
+    flag_type: str
+    patient_note: str | None
+    provider_response: str | None
+    created_at: datetime
+    reviewed_at: datetime | None
+
+
+class RecordCorrectionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record_type: Literal["PRESCRIPTION", "DIAGNOSTIC_REPORT"]
+    record_id: str = Field(min_length=1, max_length=64)
+    requested_correction: str = Field(min_length=5, max_length=2000, strip_whitespace=True)
+
+
+class RecordCorrectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["ACCEPTED", "DECLINED"]
+    response: str = Field(min_length=3, max_length=2000, strip_whitespace=True)
+
+
+class RecordCorrectionOut(BaseModel):
+    id: str
+    patient_id: str
+    patient_name: str
+    provider_id: str
+    provider_name: str
+    record_type: str
+    record_id: str
+    record_title: str
+    requested_correction: str
+    status: str
+    provider_response: str | None
+    created_at: datetime
+    responded_at: datetime | None
+
+
 OrganizationType = Literal["HOSPITAL", "CLINIC", "DIAGNOSTIC_LABORATORY", "OTHER"]
 OrganizationStatus = Literal["PENDING", "UNDER_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"]
 ProviderStatus = Literal["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"]
@@ -186,6 +343,9 @@ class OrganizationApplicationCreate(BaseModel):
     registration_authority: str | None = Field(default=None, max_length=160, strip_whitespace=True)
     registration_identifier: str | None = Field(default=None, max_length=160, strip_whitespace=True)
     address: Dict[str, str] = Field(default_factory=dict, max_length=12)
+    description: str | None = Field(default=None, max_length=1200, strip_whitespace=True)
+    website: AnyHttpUrl | None = Field(default=None, max_length=300)
+    services: List[str] = Field(default_factory=list, max_length=20)
     contact_email: EmailStr | None = None
     contact_phone: str | None = Field(default=None, max_length=40, strip_whitespace=True)
     administrative_contact_name: str = Field(min_length=2, max_length=120, strip_whitespace=True)
@@ -213,6 +373,16 @@ class OrganizationApplicationCreate(BaseModel):
                 address[key] = str(coordinate)
         return address
 
+    @field_validator("services")
+    @classmethod
+    def validate_services(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 160 for value in values):
+            raise ValueError("Services must be between 1 and 160 characters")
+        normalized = [value.strip() for value in values]
+        if len({value.casefold() for value in normalized}) != len(normalized):
+            raise ValueError("Services must not contain duplicates")
+        return normalized
+
     @field_validator("evidence_references")
     @classmethod
     def evidence_references_are_opaque(cls, values: list[str]) -> list[str]:
@@ -231,6 +401,9 @@ class OrganizationApplicationOut(BaseModel):
     registration_authority: str | None
     registration_identifier: str | None
     address: Dict[str, str]
+    description: str | None
+    website: str | None
+    services: List[str]
     contact_email: str | None
     contact_phone: str | None
     administrative_contact_name: str
@@ -250,6 +423,9 @@ class OrganizationDirectoryOut(BaseModel):
     registration_authority: str | None
     registration_identifier: str | None
     address: Dict[str, str]
+    description: str | None
+    website: str | None
+    services: List[str]
     contact_email: str | None
 
 
@@ -266,6 +442,9 @@ class ProviderApplicationCreate(BaseModel):
     registration_number: str = Field(min_length=2, max_length=120, strip_whitespace=True)
     qualifications: List[str] = Field(min_length=1, max_length=12)
     specialization: str | None = Field(default=None, max_length=120, strip_whitespace=True)
+    languages_spoken: List[str] = Field(default_factory=list, max_length=16)
+    services: List[str] = Field(default_factory=list, max_length=20)
+    availability: List[str] = Field(default_factory=list, max_length=20)
     public_profile: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
     public_contact_email: EmailStr | None = None
     evidence_references: List[str] = Field(default_factory=list, max_length=20)
@@ -276,6 +455,16 @@ class ProviderApplicationCreate(BaseModel):
         if any(not value.strip() or len(value) > 120 for value in values):
             raise ValueError("Qualifications must be between 1 and 120 characters")
         return [value.strip() for value in values]
+
+    @field_validator("languages_spoken", "services", "availability")
+    @classmethod
+    def validate_directory_lists(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 160 for value in values):
+            raise ValueError("Directory entries must be between 1 and 160 characters")
+        normalized = [value.strip() for value in values]
+        if len({value.casefold() for value in normalized}) != len(normalized):
+            raise ValueError("Directory entries must not contain duplicates")
+        return normalized
 
     @field_validator("evidence_references")
     @classmethod
@@ -294,6 +483,9 @@ class ProviderApplicationOut(BaseModel):
     registration_number: str | None
     qualifications: List[str]
     specialization: str | None
+    languages_spoken: List[str]
+    services: List[str]
+    availability: List[str]
     status: str
     submitted_at: datetime
     reviewed_at: datetime | None
@@ -306,12 +498,34 @@ class ProviderDirectoryOut(BaseModel):
     professional_name: str
     qualifications: List[str]
     specialization: str | None
+    languages_spoken: List[str]
+    services: List[str]
+    availability: List[str]
     public_profile: str | None
     public_contact_email: str | None
     registration_authority: str
     registration_number: str
     organizations: List[OrganizationDirectoryOut]
     distance_km: float | None = None
+
+
+class ProviderDirectoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    languages_spoken: List[str] = Field(default_factory=list, max_length=16)
+    services: List[str] = Field(default_factory=list, max_length=20)
+    availability: List[str] = Field(default_factory=list, max_length=20)
+    public_profile: str | None = Field(default=None, max_length=1000, strip_whitespace=True)
+    public_contact_email: EmailStr | None = None
+
+    @field_validator("languages_spoken", "services", "availability")
+    @classmethod
+    def validate_directory_lists(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 160 for value in values):
+            raise ValueError("Directory entries must be between 1 and 160 characters")
+        normalized = [value.strip() for value in values]
+        if len({value.casefold() for value in normalized}) != len(normalized):
+            raise ValueError("Directory entries must not contain duplicates")
+        return normalized
 
 
 class ProviderDirectorySearch(BaseModel):
@@ -369,6 +583,9 @@ class ProviderProfileOut(BaseModel):
     registration_number: str | None
     qualifications: List[str]
     specialization: str | None
+    languages_spoken: List[str]
+    services: List[str]
+    availability: List[str]
     public_profile: str | None
     public_contact_email: str | None
     status: str

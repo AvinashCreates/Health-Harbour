@@ -150,7 +150,15 @@ export default function Overview({ token, user, onNavigate }) {
   useEffect(() => {
     let active = true
     const jobs = user.role === 'patient'
-      ? [['files', () => api.listFiles(token)], ['consents', () => api.myConsents(token)], ['reports', () => api.listDiagnosticReports(token)]]
+      ? [
+          ['files', () => api.listFiles(token)],
+          ['consents', () => api.myConsents(token)],
+          ['reports', () => api.listDiagnosticReports(token)],
+          ['prescriptions', () => api.myPatientPrescriptions(token)],
+          ['orders', () => api.listServiceRequests(token)],
+          ['recordRequests', () => api.myPatientRecordRequests(token)],
+          ['notifications', () => api.patientNotifications(token)],
+        ]
       : user.role === 'doctor'
         ? [['patients', () => api.accessiblePatients(token)], ['requests', () => api.listServiceRequests(token)], ['reports', () => api.listDiagnosticReports(token)]]
         : ['lab', 'lab_supervisor', 'lab_technician'].includes(user.role)
@@ -243,6 +251,36 @@ export default function Overview({ token, user, onNavigate }) {
               />
             </>}
           </section>
+
+          {isPatient && (
+            <section className="card priority-card" aria-labelledby="priority-heading">
+              <div className="card-heading-row">
+                <div>
+                  <p className="eyebrow">NEEDS YOUR ATTENTION</p>
+                  <h2 id="priority-heading">Your care priorities</h2>
+                </div>
+                <button type="button" className="btn-ghost" onClick={() => onNavigate('sharing')}>Manage health sharing</button>
+              </div>
+              <div className="priority-list">
+                <button type="button" className="priority-item" onClick={() => onNavigate('sharing')}>
+                  <span className="priority-count">{data.recordRequests?.filter((item) => item.status === 'REQUESTED').length || 0}</span>
+                  <span><strong>Requests waiting</strong><small>Provider record-access requests</small></span>
+                </button>
+                <button type="button" className="priority-item" onClick={() => onNavigate('timeline')}>
+                  <span className="priority-count">{data.notifications?.unread_count || 0}</span>
+                  <span><strong>Unread alerts</strong><small>Access and care updates</small></span>
+                </button>
+                <button type="button" className="priority-item" onClick={() => onNavigate('sharing')}>
+                  <span className="priority-count">{activeConsents.filter((item) => new Date(item.expires_at).getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000).length}</span>
+                  <span><strong>Expiring permissions</strong><small>Active access expiring within 7 days</small></span>
+                </button>
+                <button type="button" className="priority-item" onClick={() => onNavigate('sharing')}>
+                  <span className="priority-count">{data.prescriptions?.filter((item) => item.status === 'ACTIVE').length || 0}</span>
+                  <span><strong>Active prescriptions</strong><small>Review your authorized medicine list</small></span>
+                </button>
+              </div>
+            </section>
+          )}
 
           <section className="overview-grid">
             <ActivityChart

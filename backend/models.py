@@ -263,6 +263,9 @@ class HealthcareOrganization(Base):
     registration_authority = Column(String(160), nullable=True)
     registration_identifier = Column(String(160), nullable=True)
     address = Column(JSON, nullable=False, default=dict)
+    description = Column(String(1200), nullable=True)
+    website = Column(String(300), nullable=True)
+    services = Column(JSON, nullable=False, default=list)
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     contact_email = Column(String(254), nullable=True)
@@ -334,6 +337,9 @@ class HealthcareProvider(Base):
     registration_number = Column(String(120), nullable=True)
     qualifications = Column(JSON, nullable=False, default=list)
     specialization = Column(String(120), nullable=True)
+    languages_spoken = Column(JSON, nullable=False, default=list)
+    services = Column(JSON, nullable=False, default=list)
+    availability = Column(JSON, nullable=False, default=list)
     public_profile = Column(String(1000), nullable=True)
     public_contact_email = Column(String(254), nullable=True)
     status = Column(String(24), nullable=False, default="PENDING", index=True)
@@ -631,4 +637,130 @@ class ProviderRecordRequest(Base):
     response_reason = Column(String(1000), nullable=True)
     consent_id = Column(String, ForeignKey("consents.id"), nullable=True, index=True)
     requested_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    responded_at = Column(DateTime, nullable=True)
+
+
+class PatientNotification(Base):
+    __tablename__ = "patient_notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "event_key", name="uq_patient_notification_event"),
+        Index("ix_patient_notification_user_created", "user_id", "created_at"),
+    )
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    event_key = Column(String(255), nullable=False)
+    event_type = Column(String(64), nullable=False)
+    title = Column(String(160), nullable=False)
+    message = Column(String(1000), nullable=False)
+    target_section = Column(String(32), nullable=False, default="overview")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    read_at = Column(DateTime, nullable=True)
+
+
+class ReferralRequest(Base):
+    __tablename__ = "referral_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('REQUESTED', 'APPROVED', 'REJECTED', 'CANCELLED')",
+            name="ck_referral_request_status",
+        ),
+        Index("ix_referral_patient_status", "patient_id", "status"),
+        Index("ix_referral_source_status", "source_provider_id", "status"),
+        Index("ix_referral_target_status", "target_provider_id", "status"),
+    )
+    id = Column(String, primary_key=True, default=gen_uuid)
+    patient_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    source_provider_id = Column(String, ForeignKey("healthcare_providers.id"), nullable=False, index=True)
+    source_organization_id = Column(String, ForeignKey("healthcare_organizations.id"), nullable=False, index=True)
+    target_provider_id = Column(String, ForeignKey("healthcare_providers.id"), nullable=False, index=True)
+    target_organization_id = Column(String, ForeignKey("healthcare_organizations.id"), nullable=False, index=True)
+    reason = Column(String(1000), nullable=False)
+    resource_types = Column(JSON, nullable=False, default=list)
+    duration_days = Column(Integer, nullable=False)
+    status = Column(String(24), nullable=False, default="REQUESTED", index=True)
+    consent_id = Column(String, ForeignKey("consents.id"), nullable=True, index=True)
+    response_reason = Column(String(1000), nullable=True)
+    requested_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    responded_at = Column(DateTime, nullable=True)
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('REQUESTED', 'ACCEPTED', 'RESCHEDULE_REQUESTED', 'DECLINED', 'CANCELLED')",
+            name="ck_appointment_status",
+        ),
+        Index("ix_appointment_provider_status_time", "provider_id", "status", "scheduled_at"),
+        Index("ix_appointment_patient_status_time", "patient_id", "status", "scheduled_at"),
+    )
+    id = Column(String, primary_key=True, default=gen_uuid)
+    patient_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    provider_id = Column(String, ForeignKey("healthcare_providers.id"), nullable=False, index=True)
+    organization_id = Column(String, ForeignKey("healthcare_organizations.id"), nullable=False, index=True)
+    scheduled_at = Column(DateTime, nullable=False)
+    proposed_at = Column(DateTime, nullable=True)
+    proposed_by_id = Column(String, ForeignKey("users.id"), nullable=True)
+    duration_minutes = Column(Integer, nullable=False, default=30)
+    reason = Column(String(1000), nullable=False)
+    status = Column(String(32), nullable=False, default="REQUESTED", index=True)
+    response_reason = Column(String(1000), nullable=True)
+    cancelled_by_id = Column(String, ForeignKey("users.id"), nullable=True)
+    cancellation_reason = Column(String(1000), nullable=True)
+    requested_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    responded_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class MedicationReviewFlag(Base):
+    __tablename__ = "medication_review_flags"
+    __table_args__ = (
+        CheckConstraint(
+            "flag_type IN ('POSSIBLE_DUPLICATE', 'OUTDATED', 'OTHER')",
+            name="ck_medication_review_flag_type",
+        ),
+        CheckConstraint(
+            "status IN ('OPEN', 'REVIEWED')",
+            name="ck_medication_review_flag_status",
+        ),
+        Index("ix_medication_review_provider_status", "provider_id", "status"),
+        Index("ix_medication_review_patient_created", "patient_id", "created_at"),
+    )
+    id = Column(String, primary_key=True, default=gen_uuid)
+    prescription_id = Column(String, ForeignKey("prescriptions.id"), nullable=False, index=True)
+    patient_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    provider_id = Column(String, ForeignKey("healthcare_providers.id"), nullable=False, index=True)
+    flag_type = Column(String(32), nullable=False)
+    patient_note = Column(String(1000), nullable=True)
+    status = Column(String(16), nullable=False, default="OPEN", index=True)
+    provider_response = Column(String(1000), nullable=True)
+    reviewed_by_id = Column(String, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    reviewed_at = Column(DateTime, nullable=True)
+
+
+class RecordCorrectionRequest(Base):
+    __tablename__ = "record_correction_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "record_type IN ('PRESCRIPTION', 'DIAGNOSTIC_REPORT')",
+            name="ck_record_correction_type",
+        ),
+        CheckConstraint(
+            "status IN ('REQUESTED', 'ACCEPTED', 'DECLINED')",
+            name="ck_record_correction_status",
+        ),
+        Index("ix_correction_provider_status", "provider_id", "status"),
+        Index("ix_correction_patient_created", "patient_id", "created_at"),
+    )
+    id = Column(String, primary_key=True, default=gen_uuid)
+    patient_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    provider_id = Column(String, ForeignKey("healthcare_providers.id"), nullable=False, index=True)
+    record_type = Column(String(32), nullable=False)
+    record_id = Column(String, nullable=False, index=True)
+    requested_correction = Column(String(2000), nullable=False)
+    status = Column(String(16), nullable=False, default="REQUESTED", index=True)
+    provider_response = Column(String(2000), nullable=True)
+    reviewed_by_id = Column(String, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     responded_at = Column(DateTime, nullable=True)

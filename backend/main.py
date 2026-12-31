@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 import models  # noqa: F401  (registers models on Base before create_all)
 from database import Base, DATABASE_URL, engine, get_db
-from routers import audit, auth, care, clinical, consent, exchange, files, fhir, fhir_sync, identity_qr, registry
+from routers import audit, auth, care, clinical, consent, exchange, files, fhir, fhir_sync, identity_qr, operations, patient_coordination, patient_features, referrals, registry
 from services.fhir_server import FHIRIntegrationError, check_r4_server
 from services.ledger import ledger_enabled, process_pending_events
 from services.fhir_sync import process_fhir_sync
@@ -236,6 +236,12 @@ app.include_router(care.router)
 app.include_router(fhir_sync.router)
 app.include_router(exchange.router)
 app.include_router(clinical.router)
+app.include_router(patient_features.router)
+app.include_router(referrals.router)
+app.include_router(patient_coordination.appointments_router)
+app.include_router(patient_coordination.medication_router)
+app.include_router(patient_coordination.corrections_router)
+app.include_router(operations.router)
 
 
 @app.get("/")

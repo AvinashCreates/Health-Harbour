@@ -16,8 +16,14 @@ from services.fhir_server import (
 MAX_ATTEMPTS = 8
 
 
+def _comparable_resource(payload: dict) -> dict:
+    comparable = dict(payload)
+    comparable.pop("meta", None)
+    return comparable
+
+
 def _hash(payload: dict) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    canonical = json.dumps(_comparable_resource(payload), sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

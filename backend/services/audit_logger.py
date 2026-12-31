@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 import models
 from services.ledger import queue_ledger_event
+from services.notifications import notify_for_audit_event
 
 GENESIS_HASH = "0" * 64
 _CHAIN_LOCK = threading.RLock()
@@ -59,6 +60,7 @@ def log_events(db: Session, events: list[tuple[str | None, str, dict]]) -> list[
             entries.append(entry)
             db.add(entry)
             queue_ledger_event(db, actor_id, event_type, payload, created_at)
+            notify_for_audit_event(db, actor_id, event_type, payload, curr_hash)
             prev_hash = curr_hash
         db.commit()
         for entry in entries:

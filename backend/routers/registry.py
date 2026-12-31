@@ -10,7 +10,7 @@ import schemas
 from database import get_db
 from deps import get_current_user, require_roles
 from services import audit_logger
-from services.registry import add_affiliation_event, require_organization_admin
+from services.registry import add_affiliation_event, require_organization_admin, require_verified_provider
 from services import fhir_builder
 from services.fhir_sync import queue_fhir_resource
 
@@ -29,6 +29,9 @@ def _organization_application_out(
         "registration_authority": organization.registration_authority,
         "registration_identifier": organization.registration_identifier,
         "address": organization.address or {},
+        "description": organization.description,
+        "website": organization.website,
+        "services": organization.services or [],
         "contact_email": organization.contact_email,
         "contact_phone": organization.contact_phone,
         "administrative_contact_name": organization.administrative_contact_name,
@@ -54,6 +57,9 @@ def _provider_application_out(
         "registration_number": provider.registration_number,
         "qualifications": provider.qualifications or [],
         "specialization": provider.specialization,
+        "languages_spoken": provider.languages_spoken or [],
+        "services": provider.services or [],
+        "availability": provider.availability or [],
         "status": provider.status,
         "submitted_at": application.submitted_at,
         "reviewed_at": application.reviewed_at,
@@ -77,6 +83,9 @@ def _organization_directory_out(organization: models.HealthcareOrganization) -> 
         "registration_authority": organization.registration_authority,
         "registration_identifier": organization.registration_identifier,
         "address": address,
+        "description": organization.description,
+        "website": organization.website,
+        "services": organization.services or [],
         "contact_email": organization.contact_email,
     }
 
@@ -185,6 +194,9 @@ def submit_organization_application(
         organization.registration_authority = payload.registration_authority
         organization.registration_identifier = payload.registration_identifier
         organization.address = payload.address
+        organization.description = payload.description
+        organization.website = str(payload.website) if payload.website else None
+        organization.services = payload.services
         organization.latitude = (
             float(payload.address["latitude"]) if "latitude" in payload.address else None
         )
@@ -207,6 +219,9 @@ def submit_organization_application(
             registration_authority=payload.registration_authority,
             registration_identifier=payload.registration_identifier,
             address=payload.address,
+            description=payload.description,
+            website=str(payload.website) if payload.website else None,
+            services=payload.services,
             latitude=(
                 float(payload.address["latitude"]) if "latitude" in payload.address else None
             ),
@@ -462,6 +477,9 @@ def submit_provider_application(
             registration_number=payload.registration_number,
             qualifications=payload.qualifications,
             specialization=payload.specialization,
+            languages_spoken=payload.languages_spoken,
+            services=payload.services,
+            availability=payload.availability,
             public_profile=payload.public_profile,
             public_contact_email=(
                 str(payload.public_contact_email) if payload.public_contact_email else None
@@ -479,6 +497,9 @@ def submit_provider_application(
         provider.registration_number = payload.registration_number
         provider.qualifications = payload.qualifications
         provider.specialization = payload.specialization
+        provider.languages_spoken = payload.languages_spoken
+        provider.services = payload.services
+        provider.availability = payload.availability
         provider.public_profile = payload.public_profile
         provider.public_contact_email = (
             str(payload.public_contact_email) if payload.public_contact_email else None
@@ -676,6 +697,51 @@ def my_provider_profile(
         "registration_number": provider.registration_number,
         "qualifications": provider.qualifications or [],
         "specialization": provider.specialization,
+        "languages_spoken": provider.languages_spoken or [],
+        "services": provider.services or [],
+        "availability": provider.availability or [],
+        "public_profile": provider.public_profile,
+        "public_contact_email": provider.public_contact_email,
+        "status": provider.status,
+        "fhir_resource_id": provider.fhir_resource_id,
+        "submitted_at": application.submitted_at if application else None,
+        "decision_reason": provider.decision_reason,
+    }
+
+
+@router.put("/providers/me/directory-profile", response_model=schemas.ProviderProfileOut)
+def update_provider_directory_profile(
+    payload: schemas.ProviderDirectoryUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("doctor")),
+):
+    provider = require_verified_provider(db, current_user)
+    provider.languages_spoken = payload.languages_spoken
+    provider.services = payload.services
+    provider.availability = payload.availability
+    provider.public_profile = payload.public_profile
+    provider.public_contact_email = (
+        str(payload.public_contact_email) if payload.public_contact_email else None
+    )
+    provider.updated_at = datetime.utcnow()
+    audit_logger.log_event(db, current_user.id, "PROVIDER_DIRECTORY_PROFILE_UPDATED", {
+        "provider_id": provider.id,
+        "languages_count": len(provider.languages_spoken),
+        "services_count": len(provider.services),
+        "availability_count": len(provider.availability),
+    })
+    application = _latest_application(db, models.ProviderApplication, "provider_id", provider.id)
+    return {
+        "id": provider.id,
+        "account_id": provider.account_id,
+        "professional_name": provider.professional_name,
+        "registration_authority": provider.registration_authority,
+        "registration_number": provider.registration_number,
+        "qualifications": provider.qualifications or [],
+        "specialization": provider.specialization,
+        "languages_spoken": provider.languages_spoken or [],
+        "services": provider.services or [],
+        "availability": provider.availability or [],
         "public_profile": provider.public_profile,
         "public_contact_email": provider.public_contact_email,
         "status": provider.status,
@@ -797,6 +863,9 @@ def provider_directory(
             "professional_name": provider.professional_name,
             "qualifications": provider.qualifications or [],
             "specialization": provider.specialization,
+            "languages_spoken": provider.languages_spoken or [],
+            "services": provider.services or [],
+            "availability": provider.availability or [],
             "public_profile": provider.public_profile,
             "public_contact_email": provider.public_contact_email,
             "registration_authority": provider.registration_authority,
@@ -897,6 +966,9 @@ def provider_directory_profile(
         "professional_name": provider.professional_name,
         "qualifications": provider.qualifications or [],
         "specialization": provider.specialization,
+        "languages_spoken": provider.languages_spoken or [],
+        "services": provider.services or [],
+        "availability": provider.availability or [],
         "public_profile": provider.public_profile,
         "public_contact_email": provider.public_contact_email,
         "registration_authority": provider.registration_authority,
@@ -979,6 +1051,9 @@ def list_provider_candidates(
             "professional_name": provider.professional_name,
             "qualifications": provider.qualifications or [],
             "specialization": provider.specialization,
+            "languages_spoken": provider.languages_spoken or [],
+            "services": provider.services or [],
+            "availability": provider.availability or [],
             "public_profile": provider.public_profile,
             "public_contact_email": provider.public_contact_email,
             "registration_authority": provider.registration_authority,

@@ -1,8 +1,32 @@
 import os
+import re
 from typing import Any, Callable
 from urllib.parse import urljoin
 
 import httpx
+
+
+FHIR_RESOURCE_TYPES = {
+    "Patient", "Practitioner", "Organization", "PractitionerRole",
+    "Consent", "DocumentReference", "ServiceRequest", "Specimen",
+    "Observation", "DiagnosticReport", "MedicationRequest",
+}
+
+FHIR_SEARCH_PARAMETERS = {
+    "Patient": {"identifier", "name", "active", "birthdate"},
+    "Practitioner": {"identifier", "name", "active"},
+    "Organization": {"identifier", "name", "active", "type"},
+    "PractitionerRole": {"practitioner", "organization", "active"},
+    "Consent": {"patient", "performer", "status", "period"},
+    "DocumentReference": {"patient", "subject", "status", "type", "identifier"},
+    "ServiceRequest": {"patient", "subject", "performer", "status", "identifier"},
+    "Specimen": {"patient", "subject", "status", "identifier"},
+    "Observation": {"patient", "subject", "status", "code", "identifier"},
+    "DiagnosticReport": {"patient", "subject", "status", "code", "identifier"},
+    "MedicationRequest": {"patient", "subject", "requester", "status", "identifier"},
+}
+
+FHIR_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 class FHIRIntegrationError(RuntimeError):
@@ -100,11 +124,9 @@ def _referenced_resources(resource: dict[str, Any]):
             reference = value.get("reference")
             if isinstance(reference, str) and "/" in reference and not reference.startswith("#"):
                 parts = reference.rstrip("/").split("/")
-                if len(parts) >= 2 and parts[-2] in {
-                    "Patient", "Practitioner", "Organization", "DocumentReference", "ServiceRequest",
-                    "Specimen", "Observation", "DiagnosticReport", "Consent",
-                }:
-                    yield parts[-2], parts[-1]
+                for index, part in enumerate(parts[:-1]):
+                    if part in FHIR_RESOURCE_TYPES:
+                        yield part, parts[index + 1]
             for nested in value.values():
                 yield from visit(nested)
         elif isinstance(value, list):
@@ -123,6 +145,12 @@ def validate_references(resource: dict[str, Any]) -> None:
     }
     if not references:
         return
+    for resource_type, reference_id in references:
+        if reference_id in {".", ".."} or not FHIR_ID_PATTERN.fullmatch(reference_id):
+            raise FHIRIntegrationError(
+                f"FHIR reference {resource_type}/{reference_id} is invalid",
+                status_code=422,
+            )
     try:
         with _client() as client:
             for resource_type, reference_id in references:
@@ -148,6 +176,10 @@ def persist_resource(resource: dict[str, Any]) -> dict[str, Any]:
     resource_id = resource.get("id")
     if not isinstance(resource_type, str) or not isinstance(resource_id, str):
         raise FHIRIntegrationError("FHIR resources require resourceType and id before persistence")
+    if resource_type not in FHIR_RESOURCE_TYPES:
+        raise FHIRIntegrationError(f"FHIR resource type {resource_type!r} is not supported", status_code=422)
+    if resource_id in {".", ".."} or not FHIR_ID_PATTERN.fullmatch(resource_id):
+        raise FHIRIntegrationError("FHIR resource id is invalid", status_code=422)
 
     validate_references(resource)
     try:
@@ -197,6 +229,22 @@ def persist_resource(resource: dict[str, Any]) -> dict[str, Any]:
 def search_resources(resource_type: str, query: dict[str, str]) -> list[dict[str, Any]]:
     if fhir_mode() == "local":
         return []
+    if resource_type not in FHIR_RESOURCE_TYPES:
+        raise FHIRIntegrationError(f"FHIR search resource type {resource_type!r} is not supported", status_code=422)
+    if not isinstance(query, dict):
+        raise FHIRIntegrationError("FHIR search parameters must be an object", status_code=422)
+    allowed_parameters = FHIR_SEARCH_PARAMETERS.get(resource_type, set()) | {"_id", "_lastUpdated", "_count"}
+    for parameter, value in query.items():
+        if parameter not in allowed_parameters:
+            raise FHIRIntegrationError(
+                f"FHIR search parameter {parameter!r} is not allowed for {resource_type}",
+                status_code=422,
+            )
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise FHIRIntegrationError(
+                f"FHIR search parameter {parameter!r} has an invalid value",
+                status_code=422,
+            )
     try:
         with _client() as client:
             response = client.get(

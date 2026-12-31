@@ -5,6 +5,9 @@ const EMPTY_ORGANIZATION = {
   legal_name: '',
   display_name: '',
   organization_type: 'HOSPITAL',
+  description: '',
+  website: '',
+  services: '',
   registration_authority: '',
   registration_identifier: '',
   city: '',
@@ -24,6 +27,9 @@ const EMPTY_PROVIDER = {
   registration_number: '',
   qualifications: '',
   specialization: '',
+  languages_spoken: '',
+  services: '',
+  availability: '',
   public_profile: '',
   public_contact_email: '',
   evidence_references: '',
@@ -122,6 +128,9 @@ export default function RegistryWorkspace({ token, user }) {
         registration_number: profile.registration_number || current.registration_number,
         qualifications: profile.qualifications?.join(', ') || current.qualifications,
         specialization: profile.specialization || current.specialization,
+        languages_spoken: profile.languages_spoken?.join(', ') || current.languages_spoken,
+        services: profile.services?.join(', ') || current.services,
+        availability: profile.availability?.join(', ') || current.availability,
         public_profile: profile.public_profile || current.public_profile,
         public_contact_email: profile.public_contact_email || current.public_contact_email,
       }))
@@ -237,6 +246,9 @@ export default function RegistryWorkspace({ token, user }) {
       legal_name: organizationForm.legal_name,
       display_name: organizationForm.display_name,
       organization_type: organizationForm.organization_type,
+      description: organizationForm.description || null,
+      website: organizationForm.website || null,
+      services: splitList(organizationForm.services),
       registration_authority: organizationForm.registration_authority || null,
       registration_identifier: organizationForm.registration_identifier || null,
       address: Object.fromEntries([
@@ -426,11 +438,30 @@ export default function RegistryWorkspace({ token, user }) {
       registration_number: providerForm.registration_number,
       qualifications: splitList(providerForm.qualifications),
       specialization: providerForm.specialization || null,
+      languages_spoken: splitList(providerForm.languages_spoken),
+      services: splitList(providerForm.services),
+      availability: splitList(providerForm.availability),
       public_profile: providerForm.public_profile || null,
       public_contact_email: providerForm.public_contact_email || null,
       evidence_references: splitList(providerForm.evidence_references),
     }
     await perform('provider-application', () => api.submitProviderApplication(payload, token), 'Provider application submitted for manual review.')
+  }
+
+  async function updateProviderDirectoryProfile(event) {
+    event.preventDefault()
+    const payload = {
+      languages_spoken: splitList(providerForm.languages_spoken),
+      services: splitList(providerForm.services),
+      availability: splitList(providerForm.availability),
+      public_profile: providerForm.public_profile || null,
+      public_contact_email: providerForm.public_contact_email || null,
+    }
+    await perform(
+      'provider-directory-profile',
+      () => api.updateProviderDirectoryProfile(payload, token),
+      'Public directory information updated. Verification details were not changed.',
+    )
   }
 
   async function decideOrganization(application, decision) {
@@ -586,9 +617,15 @@ export default function RegistryWorkspace({ token, user }) {
               {organizations.length ? <div className="registry-list">
                 {organizations.map((organization) => (
                   <article className="registry-item" key={organization.id}>
-                    <div><h3>{organization.display_name}</h3><p>{organization.legal_name}</p></div>
+                    <div className="registry-profile-heading">
+                      <span className="registry-avatar" aria-hidden="true">{organization.display_name?.slice(0, 2).toUpperCase()}</span>
+                      <div><h3>{organization.display_name}</h3><p>{organization.legal_name}</p></div>
+                    </div>
                     <Status value={organization.organization_type} />
                     <p>{[organization.address?.city, organization.address?.country].filter(Boolean).join(', ') || 'Location not listed'}</p>
+                    {organization.description && <p>{organization.description}</p>}
+                    {organization.services?.length > 0 && <p><strong>Services:</strong> {organization.services.join(', ')}</p>}
+                    {organization.website && <a href={organization.website} target="_blank" rel="noreferrer">Organization website</a>}
                     {googleMapsUrl(organization.address) && <a href={googleMapsUrl(organization.address)} target="_blank" rel="noreferrer">Open location in Google Maps</a>}
                     {organization.contact_email && <a href={`mailto:${organization.contact_email}`}>{organization.contact_email}</a>}
                   </article>
@@ -611,11 +648,18 @@ export default function RegistryWorkspace({ token, user }) {
               {providers.length ? <div className="registry-list">
                 {providers.map((provider) => (
                   <article className="registry-item" key={provider.id}>
-                    <div><h3>{provider.professional_name}</h3><p>{provider.specialization || 'Healthcare professional'}</p></div>
+                    <div className="registry-profile-heading">
+                      <span className="registry-avatar" aria-hidden="true">{provider.professional_name?.replace(/^Dr\.?\s*/i, '').split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}</span>
+                      <div><h3>{provider.professional_name}</h3><p>{provider.specialization || 'Healthcare professional'}</p></div>
+                    </div>
+                    <span className="registry-status registry-status-verified">Verified provider</span>
                     {Number.isFinite(provider.distance_km) && <span className="registry-status">{provider.distance_km} km away</span>}
                     <p>{provider.qualifications.join(' · ')}</p>
                     <p className="registry-registration">Registration: {provider.registration_authority} · {provider.registration_number}</p>
                     {provider.public_profile && <p>{provider.public_profile}</p>}
+                    {provider.languages_spoken?.length > 0 && <p><strong>Languages:</strong> {provider.languages_spoken.join(', ')}</p>}
+                    {provider.services?.length > 0 && <p><strong>Services:</strong> {provider.services.join(', ')}</p>}
+                    {provider.availability?.length > 0 && <p><strong>Availability:</strong> {provider.availability.join('; ')} <small>(confirm a time with the provider)</small></p>}
                     <div className="registry-tags">{provider.organizations.map((organization) => {
                       const mapUrl = googleMapsUrl(organization.address)
                       return <span key={organization.id}>{organization.display_name}{mapUrl && <> · <a href={mapUrl} target="_blank" rel="noreferrer">Map</a></>}</span>
@@ -645,6 +689,9 @@ export default function RegistryWorkspace({ token, user }) {
                   <label>Legal name<input required minLength={2} maxLength={200} value={organizationForm.legal_name} onChange={(event) => setOrganizationForm({ ...organizationForm, legal_name: event.target.value })} /></label>
                   <label>Display name<input required minLength={2} maxLength={160} value={organizationForm.display_name} onChange={(event) => setOrganizationForm({ ...organizationForm, display_name: event.target.value })} /></label>
                   <label>Organization type<select value={organizationForm.organization_type} onChange={(event) => setOrganizationForm({ ...organizationForm, organization_type: event.target.value })}><option value="HOSPITAL">Hospital</option><option value="CLINIC">Clinic</option><option value="DIAGNOSTIC_LABORATORY">Diagnostic laboratory</option><option value="OTHER">Other</option></select></label>
+                  <label>Public profile<textarea maxLength={1200} rows="3" value={organizationForm.description} onChange={(event) => setOrganizationForm({ ...organizationForm, description: event.target.value })} /></label>
+                  <label>Public website<input type="url" maxLength={300} value={organizationForm.website} onChange={(event) => setOrganizationForm({ ...organizationForm, website: event.target.value })} /></label>
+                  <label>Services, comma separated<input maxLength={1000} value={organizationForm.services} onChange={(event) => setOrganizationForm({ ...organizationForm, services: event.target.value })} /></label>
                   <label>Registration authority<input maxLength={160} value={organizationForm.registration_authority} onChange={(event) => setOrganizationForm({ ...organizationForm, registration_authority: event.target.value })} /></label>
                   <label>Registration identifier<input maxLength={160} value={organizationForm.registration_identifier} onChange={(event) => setOrganizationForm({ ...organizationForm, registration_identifier: event.target.value })} /></label>
                   <div className="registry-form-row"><label>City<input maxLength={100} value={organizationForm.city} onChange={(event) => setOrganizationForm({ ...organizationForm, city: event.target.value })} /></label><label>Country<input maxLength={100} value={organizationForm.country} onChange={(event) => setOrganizationForm({ ...organizationForm, country: event.target.value })} /></label></div>
@@ -672,6 +719,15 @@ export default function RegistryWorkspace({ token, user }) {
               <p className="muted">Your account role alone does not establish professional verification. A platform administrator reviews your registration details.</p>
               {providerProfile && <div className="registry-profile-state"><Status value={providerProfile.status} />{providerProfile.decision_reason && <p>{providerProfile.decision_reason}</p>}</div>}
               {providerApplications.map((application) => <div className="registry-status-list" key={application.id}><div><strong>Application status</strong><Status value={application.status} /></div>{application.decision_reason && <p>{application.decision_reason}</p>}</div>)}
+              {providerProfile?.status === 'VERIFIED' && <form className="registry-form" onSubmit={updateProviderDirectoryProfile}>
+                <p className="field-note">Update public directory details only. Your verified registration and specialty cannot be changed here.</p>
+                <label>Languages spoken, comma separated<input value={providerForm.languages_spoken} onChange={(event) => setProviderForm({ ...providerForm, languages_spoken: event.target.value })} /></label>
+                <label>Services offered, comma separated<input value={providerForm.services} onChange={(event) => setProviderForm({ ...providerForm, services: event.target.value })} /></label>
+                <label>Availability notes, comma separated<input value={providerForm.availability} onChange={(event) => setProviderForm({ ...providerForm, availability: event.target.value })} /><small className="field-note">Informational only; appointments require provider confirmation.</small></label>
+                <label>Public profile<textarea maxLength={1000} rows="3" value={providerForm.public_profile} onChange={(event) => setProviderForm({ ...providerForm, public_profile: event.target.value })} /></label>
+                <label>Public contact email<input type="email" value={providerForm.public_contact_email} onChange={(event) => setProviderForm({ ...providerForm, public_contact_email: event.target.value })} /></label>
+                <button className="btn-primary" disabled={busy === 'provider-directory-profile'}>{busy === 'provider-directory-profile' ? 'Saving…' : 'Update directory profile'}</button>
+              </form>}
               {(!hasProviderApplication || providerApplications[0]?.status === 'REJECTED') && (
                 <form className="registry-form" onSubmit={submitProvider}>
                   <label>Professional name<input required minLength={2} maxLength={160} value={providerForm.professional_name} onChange={(event) => setProviderForm({ ...providerForm, professional_name: event.target.value })} /></label>
@@ -679,6 +735,9 @@ export default function RegistryWorkspace({ token, user }) {
                   <label>Registration number<input required minLength={2} maxLength={120} value={providerForm.registration_number} onChange={(event) => setProviderForm({ ...providerForm, registration_number: event.target.value })} /></label>
                   <label>Qualifications, comma separated<input required placeholder="Degree or qualification" value={providerForm.qualifications} onChange={(event) => setProviderForm({ ...providerForm, qualifications: event.target.value })} /></label>
                   <label>Specialization<input maxLength={120} value={providerForm.specialization} onChange={(event) => setProviderForm({ ...providerForm, specialization: event.target.value })} /></label>
+                  <label>Languages spoken, comma separated<input value={providerForm.languages_spoken} onChange={(event) => setProviderForm({ ...providerForm, languages_spoken: event.target.value })} /></label>
+                  <label>Services offered, comma separated<input value={providerForm.services} onChange={(event) => setProviderForm({ ...providerForm, services: event.target.value })} /></label>
+                  <label>Availability notes, comma separated<input value={providerForm.availability} onChange={(event) => setProviderForm({ ...providerForm, availability: event.target.value })} /><small className="field-note">Informational only; appointments require provider confirmation.</small></label>
                   <label>Public profile<textarea maxLength={1000} rows="3" value={providerForm.public_profile} onChange={(event) => setProviderForm({ ...providerForm, public_profile: event.target.value })} /></label>
                   <label>Public contact email<input type="email" value={providerForm.public_contact_email} onChange={(event) => setProviderForm({ ...providerForm, public_contact_email: event.target.value })} /></label>
                   <label>Evidence reference IDs, comma separated<input placeholder="opaque-reference-1, opaque-reference-2" value={providerForm.evidence_references} onChange={(event) => setProviderForm({ ...providerForm, evidence_references: event.target.value })} /><small className="field-note">Use internal reference IDs only, not URLs or file paths.</small></label>

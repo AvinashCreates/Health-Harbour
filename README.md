@@ -5,6 +5,24 @@ physicians, and clinical laboratories. It provides scoped consent, a staged
 laboratory workflow, local development mode, and optional Keycloak/OIDC,
 HAPI FHIR R4, and Hyperledger Fabric integrations.
 
+The patient workspace includes a filtered health timeline, in-app care and
+record-access alerts, readable PDF and FHIR Bundle exports, editable consent
+templates, and patient-approved referrals to verified providers. Consent
+expiry reminders are generated when the patient loads the alerts inbox; they
+are not scheduled push notifications.
+
+Care coordination includes appointment requests and mutually approved
+rescheduling, patient-submitted medication review flags, and provider-reviewed
+record correction requests. Correction requests never modify the original
+clinical entry. Provider and organization directory profiles include languages,
+services, and descriptive availability; availability is informational and is
+not a live booking slot. The workspace also has English, Spanish, and Hindi
+navigation/glossary options, text/contrast/keyboard/reduced-motion preferences,
+and organization-scoped operational metrics for workflow delays and FHIR sync
+failures. Navigation and the glossary are available in English, Spanish,
+Hindi, Telugu, Malayalam, and Tamil. Clinical data itself remains in its
+source language.
+
 The PostgreSQL-backed Compose deployment and HAPI FHIR R4 startup/database
 schema were verified on the user's Arch Linux machine on 2026-11-25. End-to-end
 FHIR resource operations, live Keycloak authentication, Fabric ledger commits,

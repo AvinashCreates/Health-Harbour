@@ -10,7 +10,11 @@ from sqlalchemy.orm import sessionmaker
 
 import models
 from services.fhir_sync import process_fhir_sync, queue_fhir_resource, reconcile_fhir
-from services.fhir_server import FHIRIntegrationError
+from services.fhir_server import (
+    FHIRIntegrationError,
+    search_resources,
+    validate_references,
+)
 from services import fhir_builder
 
 
@@ -180,6 +184,43 @@ class FHIRSyncTests(unittest.TestCase):
                 result = reconcile_fhir(db)
             self.assertIn("pending", result)
             self.assertIsInstance(result["discrepancies"], list)
+
+    def test_reconciliation_ignores_hapi_server_meta(self):
+        payload = {"resourceType": "Patient", "id": "patient-meta", "active": True}
+        with self.session_factory() as db:
+            queue_fhir_resource(db, "Patient", "patient-meta", payload)
+            db.commit()
+            remote = dict(payload)
+            remote["meta"] = {
+                "versionId": "7",
+                "lastUpdated": "2026-12-31T10:00:00Z",
+            }
+            with patch.dict(os.environ, {"FHIR_MODE": "hapi", "FHIR_SERVER_URL": "http://hapi/fhir"}), \
+                    patch("services.fhir_sync.retrieve_resource", return_value=remote):
+                result = reconcile_fhir(db)
+            self.assertEqual(result["discrepancies"], [])
+
+    def test_search_rejects_unknown_resource_and_parameter(self):
+        with patch.dict(os.environ, {"FHIR_MODE": "hapi", "FHIR_SERVER_URL": "http://hapi/fhir"}):
+            with self.assertRaises(FHIRIntegrationError) as unknown_resource:
+                search_resources("Binary", {"identifier": "unknown"})
+            self.assertEqual(unknown_resource.exception.status_code, 422)
+
+            with self.assertRaises(FHIRIntegrationError) as unknown_parameter:
+                search_resources("Patient", {"photo": "unsafe"})
+            self.assertEqual(unknown_parameter.exception.status_code, 422)
+
+    def test_reference_validation_rejects_invalid_medication_request_id(self):
+        resource = {
+            "resourceType": "MedicationRequest",
+            "id": "med-1",
+            "subject": {"reference": "Patient/../../invalid"},
+            "requester": {"reference": "Practitioner/prac-1"},
+        }
+        with patch.dict(os.environ, {"FHIR_MODE": "hapi", "FHIR_SERVER_URL": "http://hapi/fhir"}):
+            with self.assertRaises(FHIRIntegrationError) as invalid_reference:
+                validate_references(resource)
+            self.assertEqual(invalid_reference.exception.status_code, 422)
 
 
 if __name__ == "__main__":
