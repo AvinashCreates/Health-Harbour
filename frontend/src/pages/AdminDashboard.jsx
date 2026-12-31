@@ -43,7 +43,12 @@ export default function AdminDashboard({ token }) {
     try {
       const payload = import.meta.env.VITE_AUTH_PROVIDER === 'keycloak'
         ? { full_name: account.full_name, email: account.email, identity_subject: account.identity_subject, role: account.role }
-        : account
+        : {
+            full_name: account.full_name,
+            email: account.email,
+            password: account.password,
+            role: account.role,
+          }
       await api.provisionUser(payload, token)
       setMessage(`Account created for ${account.email}.`)
       setAccount({ full_name: '', email: '', password: '', identity_subject: '', role: 'doctor' })

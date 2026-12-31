@@ -68,6 +68,25 @@ class ClinicalWorkflowTests(unittest.TestCase):
                 invited_by_id=self.admin.id,
                 effective_from=datetime.utcnow(),
             ))
+            other_provider = models.HealthcareProvider(
+                account_id=self.other_doctor.id,
+                professional_name="Synthetic Other Doctor",
+                registration_authority="Synthetic Council",
+                registration_number="SYN-2",
+                qualifications=["Synthetic MD"],
+                status="VERIFIED",
+            )
+            db.add(other_provider)
+            db.flush()
+            db.add(models.OrganizationAffiliation(
+                organization_id=organization.id,
+                provider_id=other_provider.id,
+                account_id=self.other_doctor.id,
+                organization_role="PROVIDER",
+                status="ACTIVE",
+                invited_by_id=self.admin.id,
+                effective_from=datetime.utcnow(),
+            ))
             db.add(models.LaboratoryMembership(
                 laboratory_id=self.lab.id,
                 technician_id=self.technician.id,
@@ -77,7 +96,7 @@ class ClinicalWorkflowTests(unittest.TestCase):
                 patient_id=self.patient.id,
                 grantee_id=self.doctor.id,
                 organization_id=organization.id,
-                resource_types=["MedicationRequest", "DiagnosticReport", "ServiceRequest", "Observation", "Specimen", "Document"],
+                resource_types=["Patient", "MedicationRequest", "DiagnosticReport", "ServiceRequest", "Observation", "Specimen", "Document"],
                 purpose="TREATMENT",
                 granted_at=datetime.utcnow(),
                 expires_at=datetime.utcnow() + timedelta(days=30),
@@ -85,6 +104,7 @@ class ClinicalWorkflowTests(unittest.TestCase):
             db.commit()
             self.organization_id = organization.id
             self.provider_id = provider.id
+            self.other_provider_id = other_provider.id
 
         def override_get_db():
             session = self.session_factory()
@@ -158,6 +178,79 @@ class ClinicalWorkflowTests(unittest.TestCase):
 
         cross_patient = self.client.get("/api/v1/prescriptions/me/patient", headers=self.headers["doctor"])
         self.assertEqual(cross_patient.status_code, 403)
+
+    def test_accessible_patients_accept_active_registry_affiliations(self):
+        response = self.client.get("/fhir/patients/accessible", headers=self.headers["doctor"])
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([patient["id"] for patient in response.json()], [self.patient.id])
+        self.assertIn("MedicationRequest", response.json()[0]["resource_types"])
+
+    def test_patient_medication_history_requires_patient_scope_and_records_reads(self):
+        prescription = self.client.post("/api/v1/prescriptions", headers=self.headers["doctor"], json={
+            "patient_id": self.patient.id,
+            "organization_id": self.organization_id,
+            "medication_name": "Synthetic Current Medication",
+            "dosage": "1 synthetic unit",
+            "frequency": "once daily",
+            "activate": True,
+        })
+        self.assertEqual(prescription.status_code, 201, prescription.text)
+        with self.session_factory() as db:
+            db.add(models.Prescription(
+                patient_id=self.patient.id,
+                provider_id=self.other_provider_id,
+                organization_id=self.organization_id,
+                medication_name="Synthetic Prior Medication",
+                dosage="2 synthetic units",
+                frequency="twice daily",
+                status="COMPLETED",
+            ))
+            db.commit()
+
+        denied_before_consent = self.client.get(
+            f"/api/v1/prescriptions/patients/{self.patient.id}",
+            headers=self.headers["other"],
+        )
+        self.assertEqual(denied_before_consent.status_code, 403, denied_before_consent.text)
+        grant = self.client.post(
+            "/consent/grant",
+            headers=self.headers["patient"],
+            json={
+                "doctor_email": "other@example.com",
+                "duration_days": 30,
+                "resource_types": ["Patient", "MedicationRequest"],
+            },
+        )
+        self.assertEqual(grant.status_code, 200, grant.text)
+        self.assertIn("MedicationRequest", grant.json()["resource_types"])
+
+        history = self.client.get(
+            f"/api/v1/prescriptions/patients/{self.patient.id}",
+            headers=self.headers["other"],
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(
+            {item["medication_name"] for item in history.json()},
+            {"Synthetic Current Medication", "Synthetic Prior Medication"},
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/v1/prescriptions/patients/{self.patient.id}",
+                headers=self.headers["patient"],
+            ).status_code,
+            403,
+        )
+
+        revoked = self.client.post(
+            f"/consent/revoke/{grant.json()['id']}",
+            headers=self.headers["patient"],
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        denied_after_revoke = self.client.get(
+            f"/api/v1/prescriptions/patients/{self.patient.id}",
+            headers=self.headers["other"],
+        )
+        self.assertEqual(denied_after_revoke.status_code, 403, denied_after_revoke.text)
 
     def test_complete_clinical_journey_across_existing_workflows(self):
         order = self.client.post(

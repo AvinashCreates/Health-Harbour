@@ -9,6 +9,7 @@ import schemas
 from database import get_db
 from deps import require_roles
 from services import audit_logger, fhir_builder
+from services.consent_access import has_active_consent
 from services.fhir_sync import queue_fhir_resource
 from services.registry import require_verified_provider
 
@@ -192,6 +193,41 @@ def provider_prescriptions(
         models.Prescription.provider_id == provider.id,
     ).order_by(models.Prescription.created_at.desc()).offset(offset).limit(limit).all()
     return [_prescription_out(db, row) for row in rows]
+
+
+@router.get("/prescriptions/patients/{patient_id}", response_model=list[schemas.PrescriptionOut])
+def patient_medication_history(
+    patient_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_roles("doctor")),
+):
+    provider = require_verified_provider(db, current_user)
+    patient = db.query(models.User).filter(
+        models.User.id == patient_id,
+        models.User.role == "patient",
+    ).first()
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not has_active_consent(db, patient.id, current_user.id, "MedicationRequest"):
+        raise HTTPException(
+            status_code=403,
+            detail="Patient consent for MedicationRequest access is required",
+        )
+
+    prescriptions = db.query(models.Prescription).filter(
+        models.Prescription.patient_id == patient.id,
+    ).order_by(
+        models.Prescription.created_at.desc(),
+    ).offset(offset).limit(limit).all()
+    audit_logger.log_event(db, current_user.id, "MEDICATION_HISTORY_ACCESSED", {
+        "patient_id": patient.id,
+        "provider_id": provider.id,
+        "resource_type": "MedicationRequest",
+        "record_count": len(prescriptions),
+    })
+    return [_prescription_out(db, row) for row in prescriptions]
 
 
 @router.post("/clinical-reviews", response_model=schemas.PhysicianClinicalReviewOut, status_code=201)

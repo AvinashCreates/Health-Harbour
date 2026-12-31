@@ -257,19 +257,35 @@ export default function Overview({ token, user, onNavigate }) {
           {(isDoctor || isLab) && (
             <section className="card overview-card">
               <div className="card-heading-row">
-                <div><p className="eyebrow">NEXT STEP</p><h2>{isDoctor ? 'Continue care coordination' : 'Continue laboratory work'}</h2></div>
+                <div>
+                  <p className="eyebrow">{isDoctor ? 'PROFESSIONAL SETUP' : 'ACCOUNT SETUP'}</p>
+                  <h2>{isDoctor ? 'Review your care-network profile' : 'Confirm your laboratory access'}</h2>
+                </div>
+              </div>
+              <p className="muted">{isDoctor
+                ? 'Use Care network to review your registered professional details and affiliations. Contact an administrator if your verified profile or organization membership needs an update.'
+                : user.role === 'lab_technician'
+                  ? 'A laboratory administrator provisions your account and membership. If your assigned work is missing, contact your laboratory administrator.'
+                  : 'Your organization access and approval are managed by an administrator. Review your organization profile in Care network before processing records.'}</p>
+              <div className="action-row">
+                {isDoctor && <button className="btn-ghost" onClick={() => onNavigate('registry')}>Open Care network</button>}
                 <button className="btn-primary" onClick={() => onNavigate('work')}>{isDoctor ? 'Open care workflow' : 'Open lab workflow'}</button>
               </div>
-              <p className="muted">{isDoctor ? 'Create a consent-authorized lab request or review a finalized report.' : 'Open your queue to accept, process, or review the next assigned request.'}</p>
             </section>
           )}
 
           {isPatient && (
             <section className="card overview-card patient-actions">
-              <div><p className="eyebrow">YOUR NEXT STEP</p><h2>Keep your health information organized</h2><p className="muted">Add records or manage which physicians can access selected information.</p></div>
+              <div>
+                <p className="eyebrow">PATIENT PROFILE SETUP</p>
+                <h2>Your secure patient profile is ready</h2>
+                <p className="muted">Your patient record is linked to your sign-in profile. Add records or manage which physicians can access selected information.</p>
+                <p className="muted">Healthcare professionals can submit a profile for verification through Care network. Staff permissions require separate role provisioning by an administrator.</p>
+              </div>
               <div className="action-row">
                 <button className="btn-primary" onClick={() => onNavigate('files')}>Open file center</button>
                 <button className="btn-ghost" onClick={() => onNavigate('sharing')}>Manage sharing</button>
+                <button className="btn-ghost" onClick={() => onNavigate('registry')}>Care network / professional setup</button>
               </div>
             </section>
           )}

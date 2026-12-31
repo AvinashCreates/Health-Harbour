@@ -1,4 +1,5 @@
 from datetime import datetime
+from math import asin, cos, radians, sin, sqrt
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -64,6 +65,10 @@ def _provider_application_out(
 
 
 def _organization_directory_out(organization: models.HealthcareOrganization) -> dict:
+    address = dict(organization.address or {})
+    if organization.latitude is not None and organization.longitude is not None:
+        address["latitude"] = str(organization.latitude)
+        address["longitude"] = str(organization.longitude)
     return {
         "id": organization.id,
         "legal_name": organization.legal_name,
@@ -71,7 +76,7 @@ def _organization_directory_out(organization: models.HealthcareOrganization) -> 
         "organization_type": organization.organization_type,
         "registration_authority": organization.registration_authority,
         "registration_identifier": organization.registration_identifier,
-        "address": organization.address or {},
+        "address": address,
         "contact_email": organization.contact_email,
     }
 
@@ -180,6 +185,12 @@ def submit_organization_application(
         organization.registration_authority = payload.registration_authority
         organization.registration_identifier = payload.registration_identifier
         organization.address = payload.address
+        organization.latitude = (
+            float(payload.address["latitude"]) if "latitude" in payload.address else None
+        )
+        organization.longitude = (
+            float(payload.address["longitude"]) if "longitude" in payload.address else None
+        )
         organization.contact_email = str(payload.contact_email) if payload.contact_email else None
         organization.contact_phone = payload.contact_phone
         organization.administrative_contact_name = payload.administrative_contact_name
@@ -196,6 +207,12 @@ def submit_organization_application(
             registration_authority=payload.registration_authority,
             registration_identifier=payload.registration_identifier,
             address=payload.address,
+            latitude=(
+                float(payload.address["latitude"]) if "latitude" in payload.address else None
+            ),
+            longitude=(
+                float(payload.address["longitude"]) if "longitude" in payload.address else None
+            ),
             contact_email=str(payload.contact_email) if payload.contact_email else None,
             contact_phone=payload.contact_phone,
             administrative_contact_name=payload.administrative_contact_name,
@@ -673,11 +690,17 @@ def provider_directory(
     query_text: str | None = Query(default=None, min_length=1, max_length=120, alias="q"),
     specialization: str | None = Query(default=None, min_length=1, max_length=120),
     organization_id: str | None = Query(default=None, min_length=1, max_length=64),
+    latitude: float | None = Query(default=None, ge=-90, le=90),
+    longitude: float | None = Query(default=None, ge=-180, le=180),
+    radius_km: float = Query(default=25, ge=1, le=200),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
+    if (latitude is None) != (longitude is None):
+        raise HTTPException(status_code=422, detail="Latitude and longitude must be provided together")
+
     now = datetime.utcnow()
     eligible = db.query(models.OrganizationAffiliation.provider_id).join(
         models.HealthcareOrganization,
@@ -693,6 +716,33 @@ def provider_directory(
     if organization_id:
         eligible = eligible.filter(
             models.OrganizationAffiliation.organization_id == organization_id,
+        )
+    if latitude is not None and longitude is not None:
+        lat_delta = radius_km / 110.574
+        longitude_scale = max(abs(cos(radians(latitude))), 0.01)
+        lon_delta = min(180, radius_km / (111.320 * longitude_scale))
+        organization_latitude = models.HealthcareOrganization.latitude
+        organization_longitude = models.HealthcareOrganization.longitude
+        longitude_min = longitude - lon_delta
+        longitude_max = longitude + lon_delta
+        if longitude_min < -180:
+            longitude_filter = or_(
+                organization_longitude >= longitude_min + 360,
+                organization_longitude <= longitude_max,
+            )
+        elif longitude_max > 180:
+            longitude_filter = or_(
+                organization_longitude >= longitude_min,
+                organization_longitude <= longitude_max - 360,
+            )
+        else:
+            longitude_filter = organization_longitude.between(longitude_min, longitude_max)
+        eligible = eligible.filter(
+            organization_latitude.between(
+                max(-90, latitude - lat_delta),
+                min(90, latitude + lat_delta),
+            ),
+            longitude_filter,
         )
     eligible_ids = eligible.distinct().subquery()
     query = db.query(models.HealthcareProvider).join(
@@ -714,17 +764,21 @@ def provider_directory(
         ))
     providers = query.order_by(
         models.HealthcareProvider.professional_name.asc(),
-    ).offset(offset).limit(limit).all()
-    result = []
-    for provider in providers:
-        affiliations = db.query(
-            models.OrganizationAffiliation,
+    )
+    if latitude is None:
+        providers = providers.offset(offset).limit(limit)
+    providers = providers.all()
+
+    affiliations_by_provider: dict[str, list[models.HealthcareOrganization]] = {}
+    if providers:
+        affiliation_rows = db.query(
+            models.OrganizationAffiliation.provider_id,
             models.HealthcareOrganization,
         ).join(
             models.HealthcareOrganization,
             models.HealthcareOrganization.id == models.OrganizationAffiliation.organization_id,
         ).filter(
-            models.OrganizationAffiliation.provider_id == provider.id,
+            models.OrganizationAffiliation.provider_id.in_([provider.id for provider in providers]),
             models.OrganizationAffiliation.status == "ACTIVE",
             models.HealthcareOrganization.status == "APPROVED",
             or_(models.OrganizationAffiliation.effective_from.is_(None),
@@ -732,7 +786,13 @@ def provider_directory(
             or_(models.OrganizationAffiliation.effective_until.is_(None),
                 models.OrganizationAffiliation.effective_until > now),
         ).all()
-        result.append({
+        for provider_id, organization in affiliation_rows:
+            affiliations_by_provider.setdefault(provider_id, []).append(organization)
+
+    result = []
+    for provider in providers:
+        organizations = affiliations_by_provider.get(provider.id, [])
+        entry = {
             "id": provider.id,
             "professional_name": provider.professional_name,
             "qualifications": provider.qualifications or [],
@@ -741,9 +801,53 @@ def provider_directory(
             "public_contact_email": provider.public_contact_email,
             "registration_authority": provider.registration_authority,
             "registration_number": provider.registration_number,
-            "organizations": [_organization_directory_out(org) for _, org in affiliations],
-        })
+            "organizations": [_organization_directory_out(org) for org in organizations],
+        }
+        if latitude is not None and longitude is not None:
+            distances = []
+            for organization in organizations:
+                try:
+                    organization_lat = float(organization.latitude)
+                    organization_lon = float(organization.longitude)
+                except (TypeError, ValueError):
+                    continue
+                lat1, lat2 = radians(latitude), radians(organization_lat)
+                lat_distance = lat2 - lat1
+                lon_distance = radians(organization_lon - longitude)
+                haversine = (
+                    sin(lat_distance / 2) ** 2
+                    + cos(lat1) * cos(lat2) * sin(lon_distance / 2) ** 2
+                )
+                distances.append(6371 * 2 * asin(sqrt(min(1, haversine))))
+            if not distances or min(distances) > radius_km:
+                continue
+            entry["distance_km"] = round(min(distances), 1)
+        result.append(entry)
+
+    if latitude is not None and longitude is not None:
+        result.sort(key=lambda item: (item["distance_km"], item["professional_name"].casefold()))
+        result = result[offset:offset + limit]
     return result
+
+
+@router.post("/providers/search", response_model=list[schemas.ProviderDirectoryOut])
+def search_provider_directory(
+    payload: schemas.ProviderDirectorySearch,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    return provider_directory(
+        query_text=payload.q,
+        specialization=payload.specialization,
+        organization_id=payload.organization_id,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        radius_km=payload.radius_km,
+        limit=payload.limit,
+        offset=payload.offset,
+        db=db,
+        current_user=current_user,
+    )
 
 
 @router.get("/providers/{provider_id}", response_model=schemas.ProviderDirectoryOut)

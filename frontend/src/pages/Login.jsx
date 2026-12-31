@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 
-export default function Login({ onAuthed, oidc, authError }) {
+export default function Login({ onAuthed, oidc, googleEnabled, googleIdpAlias, authError }) {
   const [mode, setMode] = useState('login')
   const [form, setForm] = useState({ full_name: '', email: '', password: '' })
   const [error, setError] = useState('')
@@ -66,10 +66,18 @@ export default function Login({ onAuthed, oidc, authError }) {
               <button className="btn-primary auth-submit" type="button" onClick={() => oidc.login()}>
                 Sign in with HealthHarbor Identity
               </button>
+              {googleEnabled && <button
+                className="btn-google auth-submit"
+                type="button"
+                onClick={() => oidc.login({ idpHint: googleIdpAlias })}
+              >
+                <span className="google-mark" aria-hidden="true">G</span>
+                Continue with Google
+              </button>}
               <button className="btn-ghost" type="button" onClick={() => oidc.register()}>
                 Patient registration
               </button>
-              <p className="muted">Staff sign-in is managed by your organization.</p>
+              <p className="muted">New accounts start as patients. Doctor and laboratory access requires verification and role provisioning by an administrator.</p>
             </div>
           ) : <>
           <div className="tabs" aria-label="Account access">

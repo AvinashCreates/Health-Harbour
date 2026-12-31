@@ -1,4 +1,5 @@
 from datetime import datetime
+from math import isfinite
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -9,6 +10,7 @@ FHIRResourceType = Literal[
     "Practitioner",
     "Organization",
     "Document",
+    "MedicationRequest",
     "ServiceRequest",
     "Specimen",
     "Observation",
@@ -53,6 +55,33 @@ class UserOut(BaseModel):
     full_name: str
     email: str
     role: str
+
+
+class IdentityQRCodeOut(BaseModel):
+    id: str
+    token: str
+    qr_svg: str
+    expires_at: datetime
+
+
+class IdentityQRResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=128)
+
+
+class IdentityQROrganizationOut(BaseModel):
+    id: str
+    name: str
+
+
+class IdentityQRResolvedOut(BaseModel):
+    id: str
+    full_name: str
+    role: str
+    provider_id: str | None = None
+    specialization: str | None = None
+    organizations: List[IdentityQROrganizationOut] = Field(default_factory=list)
+    expires_at: datetime
 
 
 class LoginRequest(BaseModel):
@@ -163,6 +192,27 @@ class OrganizationApplicationCreate(BaseModel):
     administrative_contact_email: EmailStr
     evidence_references: List[str] = Field(default_factory=list, max_length=20)
 
+    @field_validator("address")
+    @classmethod
+    def validate_address_coordinates(cls, address: Dict[str, str]) -> Dict[str, str]:
+        coordinate_keys = {"latitude", "longitude"}
+        present = coordinate_keys.intersection(address)
+        if present and present != coordinate_keys:
+            raise ValueError("Both latitude and longitude are required")
+        if present:
+            for key, lower, upper in (
+                ("latitude", -90, 90),
+                ("longitude", -180, 180),
+            ):
+                try:
+                    coordinate = float(address[key])
+                except ValueError as exc:
+                    raise ValueError(f"{key} must be a valid coordinate") from exc
+                if not isfinite(coordinate) or not lower <= coordinate <= upper:
+                    raise ValueError(f"{key} is outside the valid range")
+                address[key] = str(coordinate)
+        return address
+
     @field_validator("evidence_references")
     @classmethod
     def evidence_references_are_opaque(cls, values: list[str]) -> list[str]:
@@ -261,6 +311,19 @@ class ProviderDirectoryOut(BaseModel):
     registration_authority: str
     registration_number: str
     organizations: List[OrganizationDirectoryOut]
+    distance_km: float | None = None
+
+
+class ProviderDirectorySearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str | None = Field(default=None, min_length=1, max_length=120)
+    specialization: str | None = Field(default=None, min_length=1, max_length=120)
+    organization_id: str | None = Field(default=None, min_length=1, max_length=64)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    radius_km: float = Field(default=25, ge=1, le=200)
+    limit: int = Field(default=50, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
 
 
 class AffiliationCreate(BaseModel):

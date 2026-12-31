@@ -406,6 +406,56 @@ email, realm roles, and the API audience.
    profile by subject in the admin UI. Profiles are never linked by email
    alone.
 
+#### Google sign-in through Keycloak
+
+Google sign-in is brokered by Keycloak; the browser application never receives
+the Google client secret. In the Keycloak Admin Console, add an OpenID Connect
+identity provider with alias `google` (or set
+`VITE_KEYCLOAK_GOOGLE_IDP_ALIAS` to the alias you choose), configure its
+Google-issued client ID and secret there, and map the verified email, name,
+and profile attributes into the Keycloak user. Keep the realm's `PATIENT`
+default role for newly brokered accounts. Do not map Google identities to
+physician, laboratory, or administrator roles.
+
+After the identity provider is configured, set
+`VITE_KEYCLOAK_GOOGLE_ENABLED=true` in `frontend/.env` and restart Vite. New
+Google users are provisioned as patients after Keycloak returns a verified
+email and patient role. Doctor profiles continue through the existing
+professional verification and organization-affiliation workflow; laboratory
+and administrator roles remain organization-provisioned. A Google login
+alone never grants staff permissions.
+
+### Location-aware care discovery
+
+The Care network directory can search verified physicians by name,
+specialization, and distance from the patient's current browser location.
+Location permission is requested only when the patient chooses nearby search;
+those coordinates are used for that request and are not saved to the patient's
+profile. Organization representatives can add facility coordinates by using
+the on-site location button or by copying a pin's coordinates from Google Maps.
+Facility coordinates are returned in the public directory only after the
+organization is approved. Browser location access requires `localhost` or an
+HTTPS deployment. The current map links use Google Maps URLs and do not need a
+Google Maps API key.
+
+The location-coordinate migration is
+[`backend/migrations/versions/b6d2f91a0c47_organization_location_coordinates.py`](./backend/migrations/versions/b6d2f91a0c47_organization_location_coordinates.py).
+
+### QR identity connections
+
+The Care network workspace can issue a random, revocable identity QR token
+that expires after 10 minutes. Only its SHA-256 hash is persisted. A scan
+requires an authenticated account and returns a minimal verified profile;
+it never contains or grants access to clinical records. Patient-to-provider
+scans can start a care connection, while provider-to-patient scans create a
+limited access request for patient approval. The patient still grants or
+revokes FHIR-scoped consent through Sharing & access. QR codes can be revoked
+before expiry, and camera scanning requires a secure browser context; manual
+token entry is available when the browser lacks QR camera support.
+
+The QR persistence migration is
+[`backend/migrations/versions/c9a47f2d1e60_short_lived_identity_qr_codes.py`](./backend/migrations/versions/c9a47f2d1e60_short_lived_identity_qr_codes.py).
+
 The realm has been renamed from `wirachain` to `healthharbor`. Existing
 Keycloak deployments still using the old realm need an operator-managed realm
 migration or a fresh realm import; changing the application name does not

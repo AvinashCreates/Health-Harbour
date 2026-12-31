@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, text
 from database import Base
 
 
@@ -165,6 +165,16 @@ class LoginRateLimit(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
+class IdentityQRCode(Base):
+    __tablename__ = "identity_qr_codes"
+    id = Column(String, primary_key=True, default=gen_uuid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+
 class LedgerOutbox(Base):
     __tablename__ = "ledger_outbox"
     __table_args__ = (
@@ -230,6 +240,7 @@ class AuditLog(Base):
 class HealthcareOrganization(Base):
     __tablename__ = "healthcare_organizations"
     __table_args__ = (
+        Index("ix_healthcare_organization_location", "latitude", "longitude"),
         CheckConstraint(
             "organization_type IN ('HOSPITAL', 'CLINIC', 'DIAGNOSTIC_LABORATORY', 'OTHER')",
             name="ck_healthcare_organization_type",
@@ -252,6 +263,8 @@ class HealthcareOrganization(Base):
     registration_authority = Column(String(160), nullable=True)
     registration_identifier = Column(String(160), nullable=True)
     address = Column(JSON, nullable=False, default=dict)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
     contact_email = Column(String(254), nullable=True)
     contact_phone = Column(String(40), nullable=True)
     administrative_contact_name = Column(String(120), nullable=False)

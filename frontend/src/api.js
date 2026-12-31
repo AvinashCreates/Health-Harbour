@@ -118,7 +118,14 @@ export const api = {
   consentOrganizations: (token) => request('/consent/organizations', { token }),
 
   registryOrganizations: (token) => request('/api/v1/organizations', { token }),
-  registryProviders: (token) => request('/api/v1/providers', { token }),
+  registryProviders: (token, filters = {}) => request('/api/v1/providers/search', {
+    method: 'POST',
+    body: filters,
+    token,
+  }),
+  createIdentityQr: (token) => request('/api/v1/identity-qr', { method: 'POST', token }),
+  revokeIdentityQr: (id, token) => request(`/api/v1/identity-qr/${encodeURIComponent(id)}`, { method: 'DELETE', token }),
+  resolveIdentityQr: (qr_token, token) => request('/api/v1/identity-qr/resolve', { method: 'POST', body: { token: qr_token }, token }),
   myOrganizationApplications: (token) => request('/api/v1/organization-applications/me', { token }),
   submitOrganizationApplication: (payload, token) => request('/api/v1/organization-applications', { method: 'POST', body: payload, token }),
   myProviderApplications: (token) => request('/api/v1/provider-applications/me', { token }),
@@ -153,6 +160,7 @@ export const api = {
   transitionPrescription: (id, payload, token) => request(`/api/v1/prescriptions/${encodeURIComponent(id)}/transition`, { method: 'POST', body: payload, token }),
   myPatientPrescriptions: (token) => request('/api/v1/prescriptions/me/patient', { token }),
   myProviderPrescriptions: (token) => request('/api/v1/prescriptions/me/provider', { token }),
+  patientMedicationHistory: (patientId, token) => request(`/api/v1/prescriptions/patients/${encodeURIComponent(patientId)}`, { token }),
   createClinicalReview: (payload, token) => request('/api/v1/clinical-reviews', { method: 'POST', body: payload, token }),
   myPatientClinicalReviews: (token) => request('/api/v1/clinical-reviews/me/patient', { token }),
   myProviderClinicalReviews: (token) => request('/api/v1/clinical-reviews/me/provider', { token }),

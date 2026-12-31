@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 
 const EMPTY_ORGANIZATION = {
@@ -13,6 +13,8 @@ const EMPTY_ORGANIZATION = {
   contact_phone: '',
   administrative_contact_name: '',
   administrative_contact_email: '',
+  latitude: '',
+  longitude: '',
   evidence_references: '',
 }
 
@@ -33,6 +35,15 @@ function splitList(value) {
 
 function statusLabel(status = '') {
   return status.replaceAll('_', ' ').toLowerCase().replace(/^\w/, (letter) => letter.toUpperCase())
+}
+
+function googleMapsUrl(address = {}) {
+  if (!address.latitude?.trim?.() || !address.longitude?.trim?.()) return null
+  const latitude = Number(address.latitude)
+  const longitude = Number(address.longitude)
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${latitude},${longitude}`)}`
 }
 
 function Status({ value }) {
@@ -60,6 +71,21 @@ export default function RegistryWorkspace({ token, user }) {
   const [teams, setTeams] = useState({})
   const [organizationForm, setOrganizationForm] = useState(EMPTY_ORGANIZATION)
   const [providerForm, setProviderForm] = useState(EMPTY_PROVIDER)
+  const [providerQuery, setProviderQuery] = useState('')
+  const [specializationFilter, setSpecializationFilter] = useState('')
+  const [radiusKm, setRadiusKm] = useState(25)
+  const [searchLocation, setSearchLocation] = useState(null)
+  const [providerFilters, setProviderFilters] = useState({})
+  const [locating, setLocating] = useState(false)
+  const [identityQr, setIdentityQr] = useState(null)
+  const [qrTokenInput, setQrTokenInput] = useState('')
+  const [qrProfile, setQrProfile] = useState(null)
+  const [qrOrganizationId, setQrOrganizationId] = useState('')
+  const [qrReason, setQrReason] = useState('I would like to connect for care coordination.')
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [cameraStream, setCameraStream] = useState(null)
+  const [qrBusy, setQrBusy] = useState(false)
+  const videoRef = useRef(null)
   const [connectionReason, setConnectionReason] = useState('I would like to establish a care connection.')
   const [connectionSelection, setConnectionSelection] = useState({})
 
@@ -68,7 +94,7 @@ export default function RegistryWorkspace({ token, user }) {
     setError('')
     const jobs = await Promise.allSettled([
       api.registryOrganizations(token),
-      api.registryProviders(token),
+      api.registryProviders(token, providerFilters),
       api.myOrganizationApplications(token),
       api.myProviderApplications(token),
       user.role === 'doctor' ? api.myProviderProfile(token) : Promise.resolve(null),
@@ -138,9 +164,51 @@ export default function RegistryWorkspace({ token, user }) {
     if (teamErrors.length) failed.push({ reason: { message: teamErrors.join(' ') } })
     if (failed.length) setError(failed.map((result) => result.reason.message).join(' '))
     setLoading(false)
-  }, [token, user.role])
+  }, [token, user.role, providerFilters])
 
   useEffect(() => { refresh() }, [refresh])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!scannerOpen || !cameraStream || !video) return undefined
+
+    let active = true
+    let timer
+    const detector = new window.BarcodeDetector({ formats: ['qr_code'] })
+    video.srcObject = cameraStream
+    const scan = async () => {
+      if (!active) return
+      if (video.readyState >= 2) {
+        try {
+          const codes = await detector.detect(video)
+          if (codes[0]?.rawValue) {
+            setQrTokenInput(codes[0].rawValue)
+            setScannerOpen(false)
+            setCameraStream(null)
+            setMessage('QR code scanned. Resolve the identity to review its profile.')
+            return
+          }
+        } catch {
+          setError('The camera could not read that QR code. Try again or enter its token manually.')
+          setScannerOpen(false)
+          setCameraStream(null)
+          return
+        }
+      }
+      timer = window.setTimeout(scan, 300)
+    }
+    video.play().then(scan).catch(() => {
+      setError('Camera playback was blocked. Allow camera access or enter the QR token manually.')
+      setScannerOpen(false)
+      setCameraStream(null)
+    })
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      cameraStream.getTracks().forEach((track) => track.stop())
+    }
+  }, [scannerOpen, cameraStream])
 
   async function perform(label, action, successMessage) {
     setBusy(label)
@@ -161,6 +229,10 @@ export default function RegistryWorkspace({ token, user }) {
 
   async function submitOrganization(event) {
     event.preventDefault()
+    if (Boolean(organizationForm.latitude.trim()) !== Boolean(organizationForm.longitude.trim())) {
+      setError('Enter both facility coordinates, or leave both blank.')
+      return
+    }
     const payload = {
       legal_name: organizationForm.legal_name,
       display_name: organizationForm.display_name,
@@ -170,6 +242,8 @@ export default function RegistryWorkspace({ token, user }) {
       address: Object.fromEntries([
         ['city', organizationForm.city],
         ['country', organizationForm.country],
+        ['latitude', organizationForm.latitude],
+        ['longitude', organizationForm.longitude],
       ].filter(([, value]) => value.trim())),
       contact_email: organizationForm.contact_email || null,
       contact_phone: organizationForm.contact_phone || null,
@@ -179,6 +253,168 @@ export default function RegistryWorkspace({ token, user }) {
     }
     if (await perform('organization-application', () => api.submitOrganizationApplication(payload, token), 'Organization application submitted for review.')) {
       setOrganizationForm(EMPTY_ORGANIZATION)
+    }
+  }
+
+  function captureFacilityLocation() {
+    if (!navigator.geolocation) {
+      setError('Location capture is not supported by this browser. You can enter coordinates from Google Maps instead.')
+      return
+    }
+    setError('')
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => setOrganizationForm((current) => ({
+        ...current,
+        latitude: coords.latitude.toFixed(6),
+        longitude: coords.longitude.toFixed(6),
+      })),
+      () => setError('Could not read this device location. Allow location access or enter the facility coordinates manually.'),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    )
+  }
+
+  function submitProviderSearch(event) {
+    event.preventDefault()
+    setProviderFilters({
+      ...(providerQuery.trim() ? { q: providerQuery.trim() } : {}),
+      ...(specializationFilter.trim() ? { specialization: specializationFilter.trim() } : {}),
+      ...(searchLocation ? {
+        latitude: searchLocation.latitude,
+        longitude: searchLocation.longitude,
+        radius_km: Number(radiusKm),
+      } : {}),
+    })
+  }
+
+  function findNearbyProviders() {
+    if (!navigator.geolocation) {
+      setError('Location search is not supported by this browser. Search by name or specialization instead.')
+      return
+    }
+    setError('')
+    setMessage('')
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const center = { latitude: coords.latitude, longitude: coords.longitude }
+        setSearchLocation(center)
+        setProviderFilters({
+          ...(providerQuery.trim() ? { q: providerQuery.trim() } : {}),
+          ...(specializationFilter.trim() ? { specialization: specializationFilter.trim() } : {}),
+          ...center,
+          radius_km: Number(radiusKm),
+        })
+        setMessage('Your device location is used only to find nearby care and is not saved to your profile.')
+        setLocating(false)
+      },
+      () => {
+        setError('Could not access your location. Allow location access or search by name and specialization.')
+        setLocating(false)
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+    )
+  }
+
+  function clearProviderSearch() {
+    setProviderQuery('')
+    setSpecializationFilter('')
+    setSearchLocation(null)
+    setProviderFilters({})
+  }
+
+  async function createIdentityQr() {
+    setQrBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const code = await api.createIdentityQr(token)
+      setIdentityQr(code)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setQrBusy(false)
+    }
+  }
+
+  async function revokeIdentityQr() {
+    if (!identityQr) return
+    setQrBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      await api.revokeIdentityQr(identityQr.id, token)
+      setIdentityQr(null)
+      setMessage('Your identity QR code was revoked.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setQrBusy(false)
+    }
+  }
+
+  async function startQrScanner() {
+    setError('')
+    if (!window.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) {
+      setError('Automatic camera scanning is not supported here. Paste the QR token into the field instead.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      })
+      setCameraStream(stream)
+      setScannerOpen(true)
+    } catch {
+      setError('Camera access was denied or is unavailable. Allow camera access or enter the QR token manually.')
+    }
+  }
+
+  async function resolveIdentityQr(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    setQrBusy(true)
+    setQrProfile(null)
+    try {
+      const profile = await api.resolveIdentityQr(qrTokenInput.trim(), token)
+      setQrProfile(profile)
+      setQrOrganizationId(profile.organizations[0]?.id || '')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setQrBusy(false)
+    }
+  }
+
+  async function connectFromQr(event) {
+    event.preventDefault()
+    if (!qrProfile) return
+    setError('')
+    setMessage('')
+    setQrBusy(true)
+    try {
+      if (user.role === 'patient' && qrProfile.role === 'doctor') {
+        await api.initiateCareConnection({
+          provider_id: qrProfile.provider_id,
+          organization_id: qrOrganizationId,
+          reason: qrReason,
+        }, token)
+        setMessage('Care connection requested. This does not share records; grant consent separately in Sharing & access.')
+      } else if (user.role === 'doctor' && qrProfile.role === 'patient') {
+        await api.createRecordRequest({
+          patient_id: qrProfile.id,
+          organization_id: qrOrganizationId,
+          resource_types: ['Patient', 'Document'],
+          requested_duration_days: 7,
+          reason: qrReason,
+        }, token)
+        setMessage('Record-access request sent to the patient. No records are available unless the patient approves it.')
+      }
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setQrBusy(false)
     }
   }
 
@@ -292,6 +528,58 @@ export default function RegistryWorkspace({ token, user }) {
             </div>
           </section>
 
+          {user.role !== 'admin' && <section className="card identity-qr-card">
+            <div>
+              <p className="eyebrow">PRIVATE IDENTITY QR</p>
+              <h2>Connect by scanning a verified profile</h2>
+              <p className="muted">QR codes contain only a random, short-lived identity token—not health records or sign-in credentials. Scanning never grants record access.</p>
+            </div>
+            <div className="identity-qr-grid">
+              <div className="identity-qr-create">
+                <button className="btn-primary" type="button" disabled={qrBusy} onClick={createIdentityQr}>{qrBusy ? 'Creating…' : 'Create my 10-minute QR code'}</button>
+                {identityQr && <div className="identity-qr-preview">
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(identityQr.qr_svg)}`}
+                    alt="Short-lived identity QR code"
+                  />
+                  <small>Expires {new Date(identityQr.expires_at).toLocaleTimeString()}</small>
+                  <button className="btn-danger-ghost" type="button" disabled={qrBusy} onClick={revokeIdentityQr}>Revoke QR</button>
+                </div>}
+              </div>
+              <div className="identity-qr-scan">
+                <form className="registry-form" onSubmit={resolveIdentityQr}>
+                  <label>Scan or enter a QR token<input autoComplete="off" required minLength={32} maxLength={128} value={qrTokenInput} onChange={(event) => setQrTokenInput(event.target.value)} placeholder="Paste token or scan with camera" /></label>
+                  <div className="registry-actions">
+                    <button className="btn-primary" type="submit" disabled={qrBusy}>{qrBusy ? 'Checking…' : 'Resolve identity'}</button>
+                    <button className="btn-ghost" type="button" disabled={qrBusy || scannerOpen} onClick={startQrScanner}>Scan with camera</button>
+                  </div>
+                </form>
+                {scannerOpen && <div className="identity-qr-camera">
+                  <video ref={videoRef} aria-label="Camera view for scanning identity QR codes" playsInline muted />
+                  <button className="btn-ghost" type="button" onClick={() => { setScannerOpen(false); setCameraStream(null) }}>Stop camera</button>
+                </div>}
+                {qrProfile && <article className="identity-qr-profile">
+                  <p className="eyebrow">IDENTITY MATCH</p>
+                  <strong>{qrProfile.full_name}</strong>
+                  <span>{qrProfile.role.replaceAll('_', ' ')}</span>
+                  {qrProfile.specialization && <span>{qrProfile.specialization}</span>}
+                  {qrProfile.organizations.map((organization) => <span key={organization.id}>{organization.name}</span>)}
+                  {user.role === 'patient' && qrProfile.role === 'doctor' && <form className="registry-form" onSubmit={connectFromQr}>
+                    <label>Organization<select required value={qrOrganizationId} onChange={(event) => setQrOrganizationId(event.target.value)}><option value="">Choose organization</option>{qrProfile.organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}</select></label>
+                    <label>Connection reason<input required minLength={3} maxLength={1000} value={qrReason} onChange={(event) => setQrReason(event.target.value)} /></label>
+                    <button className="btn-primary" type="submit" disabled={qrBusy || !qrOrganizationId}>Request care connection</button>
+                  </form>}
+                  {user.role === 'doctor' && qrProfile.role === 'patient' && <form className="registry-form" onSubmit={connectFromQr}>
+                    <label>Your organization<select required value={qrOrganizationId} onChange={(event) => setQrOrganizationId(event.target.value)}><option value="">Choose organization</option>{affiliations.filter((affiliation) => affiliation.status === 'ACTIVE').map((affiliation) => <option key={affiliation.organization_id} value={affiliation.organization_id}>{affiliation.organization_name}</option>)}</select></label>
+                    <label>Access request reason<input required minLength={3} maxLength={1000} value={qrReason} onChange={(event) => setQrReason(event.target.value)} /></label>
+                    <button className="btn-primary" type="submit" disabled={qrBusy || !qrOrganizationId}>Request limited record access</button>
+                  </form>}
+                  {(qrProfile.role === 'lab_technician' || qrProfile.role === 'lab' || qrProfile.role === 'lab_supervisor') && <p className="muted">This QR verifies a laboratory identity only. Record access still requires the existing patient-consent workflow.</p>}
+                </article>}
+              </div>
+            </div>
+          </section>}
+
           <div className="registry-directory-grid">
             <section className="card">
               <div className="card-heading-row"><div><p className="eyebrow">ORGANIZATIONS</p><h2>Participating care teams</h2></div></div>
@@ -301,6 +589,7 @@ export default function RegistryWorkspace({ token, user }) {
                     <div><h3>{organization.display_name}</h3><p>{organization.legal_name}</p></div>
                     <Status value={organization.organization_type} />
                     <p>{[organization.address?.city, organization.address?.country].filter(Boolean).join(', ') || 'Location not listed'}</p>
+                    {googleMapsUrl(organization.address) && <a href={googleMapsUrl(organization.address)} target="_blank" rel="noreferrer">Open location in Google Maps</a>}
                     {organization.contact_email && <a href={`mailto:${organization.contact_email}`}>{organization.contact_email}</a>}
                   </article>
                 ))}
@@ -308,14 +597,29 @@ export default function RegistryWorkspace({ token, user }) {
             </section>
             <section className="card">
               <div className="card-heading-row"><div><p className="eyebrow">PROFESSIONALS</p><h2>Verified providers</h2></div></div>
+              <form className="registry-search" onSubmit={submitProviderSearch}>
+                <label>Doctor name<input maxLength={120} value={providerQuery} onChange={(event) => setProviderQuery(event.target.value)} placeholder="Search a name" /></label>
+                <label>Specialization<input maxLength={120} value={specializationFilter} onChange={(event) => setSpecializationFilter(event.target.value)} placeholder="For example, cardiology" /></label>
+                <label>Nearby radius in km<input type="number" min={1} max={200} required value={radiusKm} onChange={(event) => setRadiusKm(event.target.value === '' ? '' : Number(event.target.value))} /></label>
+                <div className="registry-search-actions">
+                  <button className="btn-primary" type="submit">Search care network</button>
+                  <button className="btn-ghost" type="button" disabled={locating || radiusKm < 1 || radiusKm > 200} onClick={findNearbyProviders}>{locating ? 'Finding location…' : 'Use my location'}</button>
+                  <button className="btn-ghost" type="button" onClick={clearProviderSearch}>Clear</button>
+                </div>
+                {searchLocation && <small className="field-note">Nearby search is active within {radiusKm} km. Your location is not stored.</small>}
+              </form>
               {providers.length ? <div className="registry-list">
                 {providers.map((provider) => (
                   <article className="registry-item" key={provider.id}>
                     <div><h3>{provider.professional_name}</h3><p>{provider.specialization || 'Healthcare professional'}</p></div>
+                    {Number.isFinite(provider.distance_km) && <span className="registry-status">{provider.distance_km} km away</span>}
                     <p>{provider.qualifications.join(' · ')}</p>
                     <p className="registry-registration">Registration: {provider.registration_authority} · {provider.registration_number}</p>
                     {provider.public_profile && <p>{provider.public_profile}</p>}
-                    <div className="registry-tags">{provider.organizations.map((organization) => <span key={organization.id}>{organization.display_name}</span>)}</div>
+                    <div className="registry-tags">{provider.organizations.map((organization) => {
+                      const mapUrl = googleMapsUrl(organization.address)
+                      return <span key={organization.id}>{organization.display_name}{mapUrl && <> · <a href={mapUrl} target="_blank" rel="noreferrer">Map</a></>}</span>
+                    })}</div>
                     {provider.public_contact_email && <a href={`mailto:${provider.public_contact_email}`}>{provider.public_contact_email}</a>}
                     {user.role === 'patient' && <div className="registry-actions">
                       <label>Organization<select value={connectionSelection[provider.id] || ''} onChange={(event) => setConnectionSelection((current) => ({ ...current, [provider.id]: event.target.value }))}><option value="">Choose organization</option>{provider.organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.display_name}</option>)}</select></label>
@@ -346,6 +650,14 @@ export default function RegistryWorkspace({ token, user }) {
                   <div className="registry-form-row"><label>City<input maxLength={100} value={organizationForm.city} onChange={(event) => setOrganizationForm({ ...organizationForm, city: event.target.value })} /></label><label>Country<input maxLength={100} value={organizationForm.country} onChange={(event) => setOrganizationForm({ ...organizationForm, country: event.target.value })} /></label></div>
                   <label>Public contact email<input type="email" value={organizationForm.contact_email} onChange={(event) => setOrganizationForm({ ...organizationForm, contact_email: event.target.value })} /></label>
                   <label>Contact phone<input maxLength={40} value={organizationForm.contact_phone} onChange={(event) => setOrganizationForm({ ...organizationForm, contact_phone: event.target.value })} /></label>
+                  <div className="registry-location-fields">
+                    <div className="registry-form-row">
+                      <label>Latitude<input type="number" min="-90" max="90" step="any" value={organizationForm.latitude} onChange={(event) => setOrganizationForm({ ...organizationForm, latitude: event.target.value })} /></label>
+                      <label>Longitude<input type="number" min="-180" max="180" step="any" value={organizationForm.longitude} onChange={(event) => setOrganizationForm({ ...organizationForm, longitude: event.target.value })} /></label>
+                    </div>
+                    <button className="btn-ghost" type="button" onClick={captureFacilityLocation}>Use this device’s location</button>
+                    <small className="field-note">Use this only while at the facility, or paste coordinates from Google Maps. The location appears in the public directory only after organization approval.</small>
+                  </div>
                   <label>Administrative contact name<input required minLength={2} maxLength={120} value={organizationForm.administrative_contact_name} onChange={(event) => setOrganizationForm({ ...organizationForm, administrative_contact_name: event.target.value })} /></label>
                   <label>Administrative contact email<input required type="email" value={organizationForm.administrative_contact_email} onChange={(event) => setOrganizationForm({ ...organizationForm, administrative_contact_email: event.target.value })} /></label>
                   <label>Evidence reference IDs, comma separated<input placeholder="opaque-reference-1, opaque-reference-2" value={organizationForm.evidence_references} onChange={(event) => setOrganizationForm({ ...organizationForm, evidence_references: event.target.value })} /><small className="field-note">Use internal reference IDs only, not URLs or file paths.</small></label>

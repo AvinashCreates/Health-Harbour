@@ -22,6 +22,10 @@ export default function DoctorDashboard({ token }) {
   const [careConnections, setCareConnections] = useState([])
   const [recordRequests, setRecordRequests] = useState([])
   const [prescriptions, setPrescriptions] = useState([])
+  const [medicationHistory, setMedicationHistory] = useState([])
+  const [medicationHistoryPatientId, setMedicationHistoryPatientId] = useState('')
+  const [loadingMedicationHistory, setLoadingMedicationHistory] = useState(false)
+  const [medicationHistoryError, setMedicationHistoryError] = useState('')
   const [clinicalReviews, setClinicalReviews] = useState([])
   const [prescriptionForm, setPrescriptionForm] = useState({ patient_id: '', organization_id: '', medication_name: '', dosage: '', route: '', frequency: '', duration: '', quantity: '', instructions: '' })
   const [reviewForm, setReviewForm] = useState({ patient_id: '', organization_id: '', diagnostic_report_id: '', status: 'REVIEWED', clinical_note: '' })
@@ -179,6 +183,20 @@ export default function DoctorDashboard({ token }) {
     } catch (e) { setErr(e.message) } finally { setTransitioningPrescriptionId('') }
   }
 
+  async function loadMedicationHistory() {
+    if (!medicationHistoryPatientId) return
+    setMedicationHistoryError('')
+    setMedicationHistory([])
+    setLoadingMedicationHistory(true)
+    try {
+      setMedicationHistory(await api.patientMedicationHistory(medicationHistoryPatientId, token))
+    } catch (e) {
+      setMedicationHistoryError(e.message)
+    } finally {
+      setLoadingMedicationHistory(false)
+    }
+  }
+
   async function submitClinicalReview(e) {
         e.preventDefault()
     if (submittingReview) return
@@ -251,7 +269,7 @@ export default function DoctorDashboard({ token }) {
         <form onSubmit={submitRecordRequest} className="stacked-form">
           <label>Patient<select required value={recordRequestForm.patient_id} onChange={(e) => setRecordRequestForm((f) => ({ ...f, patient_id: e.target.value }))}><option value="">Choose a patient who may be contacted</option>{patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.full_name} · {patient.email}</option>)}</select></label>
           <label>Affiliated organization<select required value={recordRequestForm.organization_id} onChange={(e) => setRecordRequestForm((f) => ({ ...f, organization_id: e.target.value }))}><option value="">Choose organization</option>{providerAffiliations.filter((item) => item.status === 'ACTIVE').map((item) => <option key={item.organization_id} value={item.organization_id}>{item.organization_name}</option>)}</select></label>
-          <fieldset className="scope-fieldset"><legend>Records requested</legend><div className="scope-list">{['Document', 'Patient', 'ServiceRequest', 'Specimen', 'Observation', 'DiagnosticReport'].map((scope) => <label className="scope-option" key={scope}><input type="checkbox" checked={recordRequestForm.resource_types.includes(scope)} onChange={(e) => setRecordRequestForm((f) => ({ ...f, resource_types: e.target.checked ? [...f.resource_types, scope] : f.resource_types.filter((item) => item !== scope) }))} />{scope}</label>)}</div></fieldset>
+          <fieldset className="scope-fieldset"><legend>Records requested</legend><div className="scope-list">{['Document', 'Patient', 'MedicationRequest', 'ServiceRequest', 'Specimen', 'Observation', 'DiagnosticReport'].map((scope) => <label className="scope-option" key={scope}><input type="checkbox" checked={recordRequestForm.resource_types.includes(scope)} onChange={(e) => setRecordRequestForm((f) => ({ ...f, resource_types: e.target.checked ? [...f.resource_types, scope] : f.resource_types.filter((item) => item !== scope) }))} />{scope}</label>)}</div></fieldset>
           <label>Requested duration (days)<input type="number" min="1" max="30" required value={recordRequestForm.requested_duration_days} onChange={(e) => setRecordRequestForm((f) => ({ ...f, requested_duration_days: Number(e.target.value) }))} /></label>
           <label>Care reason<textarea rows="3" required minLength="3" maxLength="1000" value={recordRequestForm.reason} onChange={(e) => setRecordRequestForm((f) => ({ ...f, reason: e.target.value }))} /></label>
           <button className="btn-primary" type="submit" disabled={!recordRequestForm.patient_id || !recordRequestForm.organization_id || !recordRequestForm.resource_types.length || !recordRequestForm.reason}>Send for patient approval</button>
@@ -273,6 +291,18 @@ export default function DoctorDashboard({ token }) {
           <button className="btn-primary" type="submit" disabled={submittingPrescription}>{submittingPrescription ? 'Creating…' : 'Create prescription'}</button>
         </form>
         {prescriptions.map((prescription) => <div className="report" key={prescription.id}><strong>{prescription.medication_name} · {prescription.dosage}</strong><span className="muted">{prescription.patient_name} · {prescription.status}</span>{!['CANCELLED', 'COMPLETED', 'STOPPED'].includes(prescription.status) && <div className="registry-actions"><button className="btn-ghost" disabled={transitioningPrescriptionId === prescription.id} onClick={() => transitionPrescription(prescription, 'STOPPED')}>{transitioningPrescriptionId === prescription.id ? 'Saving…' : 'Stop'}</button><button className="btn-ghost" disabled={transitioningPrescriptionId === prescription.id} onClick={() => transitionPrescription(prescription, 'CANCELLED')}>Cancel</button></div>}</div>)}
+      </section>
+
+      <section className="card">
+        <p className="eyebrow">PATIENT MEDICATION HISTORY</p><h2>Review previous prescriptions</h2>
+        <p className="muted">Only prescriptions covered by the patient’s active MedicationRequest permission are shown. History can include records from other clinicians.</p>
+        <div className="stacked-form">
+          <label>Patient<select value={medicationHistoryPatientId} onChange={(event) => { setMedicationHistoryPatientId(event.target.value); setMedicationHistory([]); setMedicationHistoryError('') }}><option value="">Choose an authorized patient</option>{patients.map((patient) => <option key={patient.id} value={patient.id}>{patient.full_name}</option>)}</select></label>
+          <button className="btn-primary" type="button" disabled={!medicationHistoryPatientId || loadingMedicationHistory} onClick={loadMedicationHistory}>{loadingMedicationHistory ? 'Loading history…' : 'Load medication history'}</button>
+        </div>
+        {medicationHistoryError && <p className="error" role="alert">{medicationHistoryError}</p>}
+        {!medicationHistoryError && medicationHistoryPatientId && !loadingMedicationHistory && medicationHistory.length === 0 && <p className="muted">No prescription history is available for this patient.</p>}
+        {medicationHistory.map((prescription) => <div className="report" key={prescription.id}><strong>{prescription.medication_name} · {prescription.dosage}</strong><span className="muted">{prescription.provider_name} · {prescription.organization_name}</span><span>{prescription.frequency}{prescription.duration ? ` · ${prescription.duration}` : ''} · {prescription.status}</span>{prescription.instructions && <small>{prescription.instructions}</small>}<small>{new Date(prescription.created_at).toLocaleDateString()}</small></div>)}
       </section>
 
       <section className="card">

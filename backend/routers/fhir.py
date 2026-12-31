@@ -12,7 +12,7 @@ import schemas
 from database import get_db
 from deps import get_current_user, require_roles
 from services import audit_logger, fhir_builder
-from services.consent_access import consented_patient_ids, has_active_consent
+from services.consent_access import consent_is_active, consented_patient_ids, has_active_consent
 from services.fhir_sync import queue_fhir_resource
 from services.fhir_server import (
     authoritative_resource,
@@ -177,16 +177,6 @@ def list_accessible_patients(
     patient_ids = _consented_patient_ids(db, current_user.id, "Patient")
     if not patient_ids:
         return []
-    active_organizations = {
-        row.organization_id: row.created_at
-        for row in db.query(
-            models.OrganizationMembership.organization_id,
-            models.OrganizationMembership.created_at,
-        ).filter(
-            models.OrganizationMembership.practitioner_id == current_user.id,
-            models.OrganizationMembership.active.is_(True),
-        ).all()
-    }
     consents = db.query(models.Consent).filter(
         models.Consent.grantee_id == current_user.id,
         models.Consent.patient_id.in_(patient_ids),
@@ -194,21 +184,16 @@ def list_accessible_patients(
         models.Consent.expires_at > now,
         models.Consent.purpose == "TREATMENT",
     ).all()
-    consents = [
-        consent for consent in consents
-        if consent.organization_id is None
-        or (
-            consent.organization_id in active_organizations
-            and active_organizations[consent.organization_id] <= consent.granted_at
-        )
-    ]
-    patients = db.query(models.User).filter(models.User.id.in_(patient_ids)).all() if patient_ids else []
+    consents = [consent for consent in consents if consent_is_active(db, consent)]
+    patients = db.query(models.User).filter(models.User.id.in_(patient_ids)).all()
     result = []
     for patient in patients:
         matching = [
             consent for consent in consents
             if consent.patient_id == patient.id and "Patient" in consent.resource_types
         ]
+        if not matching:
+            continue
         latest = max(matching, key=lambda consent: consent.expires_at)
         result.append({
             "id": patient.id,

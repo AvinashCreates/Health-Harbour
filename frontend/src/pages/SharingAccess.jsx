@@ -3,7 +3,7 @@ import { api } from '../api'
 import LoadingSkeleton from '../components/LoadingSkeleton'
 import TransferStatus from '../components/TransferStatus'
 
-const RESOURCE_TYPES = ['Document', 'Patient', 'ServiceRequest', 'Specimen', 'Observation', 'DiagnosticReport']
+const RESOURCE_TYPES = ['Document', 'Patient', 'MedicationRequest', 'ServiceRequest', 'Specimen', 'Observation', 'DiagnosticReport']
 
 function displayDate(value) {
   const date = new Date(value)

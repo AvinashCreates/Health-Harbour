@@ -36,6 +36,7 @@ class HealthcareRegistryApiTests(unittest.TestCase):
             self.representative_a = self._user(db, "Hospital A Representative", "patient")
             self.representative_b = self._user(db, "Hospital B Representative", "patient")
             self.provider_user = self._user(db, "Dr Synthetic Provider", "patient")
+            self.far_provider_user = self._user(db, "Dr Far Synthetic Provider", "patient")
             self.other_user = self._user(db, "Other User", "patient")
             self.admin = self._user(db, "Platform Admin", "admin")
             self.other_admin = self._user(db, "Other Platform Admin", "admin")
@@ -46,6 +47,7 @@ class HealthcareRegistryApiTests(unittest.TestCase):
                 "representative_a": self.representative_a,
                 "representative_b": self.representative_b,
                 "provider": self.provider_user,
+                "far_provider": self.far_provider_user,
                 "other": self.other_user,
                 "admin": self.admin,
                 "other_admin": self.other_admin,
@@ -91,14 +93,14 @@ class HealthcareRegistryApiTests(unittest.TestCase):
         return {"Authorization": f"Bearer {token}"}
 
     @staticmethod
-    def _organization_payload(suffix):
+    def _organization_payload(suffix, address=None):
         return {
             "legal_name": f"Synthetic Health Network {suffix}",
             "display_name": f"Synthetic Hospital {suffix}",
             "organization_type": "HOSPITAL",
             "registration_authority": "synthetic-authority",
             "registration_identifier": f"hospital-{suffix.lower()}",
-            "address": {"city": "Example City", "country": "IN"},
+            "address": address or {"city": "Example City", "country": "IN"},
             "contact_email": f"contact-{suffix.lower()}@example.com",
             "contact_phone": "+91-0000000000",
             "administrative_contact_name": f"Representative {suffix}",
@@ -106,11 +108,11 @@ class HealthcareRegistryApiTests(unittest.TestCase):
             "evidence_references": [f"synthetic-evidence-{suffix.lower()}"],
         }
 
-    def _submit_and_approve_organization(self, representative, suffix):
+    def _submit_and_approve_organization(self, representative, suffix, address=None):
         response = self.client.post(
             "/api/v1/organization-applications",
             headers=self.headers[representative],
-            json=self._organization_payload(suffix),
+            json=self._organization_payload(suffix, address),
         )
         self.assertEqual(response.status_code, 201, response.text)
         application = response.json()
@@ -122,14 +124,18 @@ class HealthcareRegistryApiTests(unittest.TestCase):
         self.assertEqual(decision.status_code, 200, decision.text)
         return application, decision.json()
 
-    def _submit_provider(self):
+    def _submit_provider(self, user_key="provider"):
+        provider_name = (
+            "Dr Synthetic Provider" if user_key == "provider"
+            else "Dr Far Synthetic Provider"
+        )
         response = self.client.post(
             "/api/v1/provider-applications",
-            headers=self.headers["provider"],
+            headers=self.headers[user_key],
             json={
-                "professional_name": "Dr Synthetic Provider",
+                "professional_name": provider_name,
                 "registration_authority": "synthetic-medical-council",
-                "registration_number": "SYN-REG-1001",
+                "registration_number": "SYN-REG-1001" if user_key == "provider" else "SYN-REG-2002",
                 "qualifications": ["Synthetic MBBS"],
                 "specialization": "Internal Medicine",
                 "public_profile": "Synthetic profile for registry tests.",
@@ -271,6 +277,118 @@ class HealthcareRegistryApiTests(unittest.TestCase):
         self.assertEqual(directory.status_code, 200, directory.text)
         self.assertEqual(directory.json()[0]["id"], provider_id)
         self.assertNotIn("evidence_references", directory.json()[0])
+
+    def test_provider_directory_search_filters_by_specialization_and_facility_distance(self):
+        near_organization, _ = self._submit_and_approve_organization(
+            "representative_a",
+            "Near",
+            {"city": "Bengaluru", "country": "IN", "latitude": "12.9716", "longitude": "77.5946"},
+        )
+        far_organization, _ = self._submit_and_approve_organization(
+            "representative_b",
+            "Far",
+            {"city": "Far City", "country": "IN", "latitude": "13.2", "longitude": "77.6"},
+        )
+        near_application = self._submit_provider()
+        far_application = self._submit_provider("far_provider")
+
+        for application, organization, representative, provider_key in (
+            (near_application, near_organization, "representative_a", "provider"),
+            (far_application, far_organization, "representative_b", "far_provider"),
+        ):
+            self.assertEqual(self._decide_provider(application).status_code, 200)
+            invitation = self.client.post(
+                f"/api/v1/organizations/{organization['organization_id']}/affiliations",
+                headers=self.headers[representative],
+                json={"provider_id": application["provider_id"]},
+            )
+            self.assertEqual(invitation.status_code, 201, invitation.text)
+            affiliation_id = invitation.json()["id"]
+            accepted = self.client.post(
+                f"/api/v1/affiliations/{affiliation_id}/response",
+                headers=self.headers[provider_key],
+                json={"decision": "ACCEPTED", "reason": "Synthetic acceptance"},
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            activated = self.client.post(
+                f"/api/v1/organizations/{organization['organization_id']}/affiliations/{affiliation_id}/decision",
+                headers=self.headers[representative],
+                json={"decision": "APPROVED", "reason": "Synthetic approval"},
+            )
+            self.assertEqual(activated.status_code, 200, activated.text)
+
+        nearby = self.client.post(
+            "/api/v1/providers/search",
+            headers=self.headers["other"],
+            json={
+                "q": "Synthetic",
+                "specialization": "Medicine",
+                "latitude": 12.96,
+                "longitude": 77.59,
+                "radius_km": 5,
+            },
+        )
+        self.assertEqual(nearby.status_code, 200, nearby.text)
+        self.assertEqual([provider["id"] for provider in nearby.json()], [near_application["provider_id"]])
+        self.assertGreater(nearby.json()[0]["distance_km"], 0)
+        self.assertLessEqual(nearby.json()[0]["distance_km"], 5)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/providers/search",
+                json={"latitude": 12.96, "longitude": 77.59},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/providers/search",
+                headers=self.headers["other"],
+                json={"latitude": 12.96},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            nearby.json()[0]["organizations"][0]["address"]["city"],
+            "Bengaluru",
+        )
+        compatible_get = self.client.get(
+            "/api/v1/providers",
+            headers=self.headers["other"],
+            params={"q": "Synthetic", "specialization": "Medicine"},
+        )
+        self.assertEqual(compatible_get.status_code, 200, compatible_get.text)
+        self.assertEqual(len(compatible_get.json()), 2)
+
+        self.assertEqual(
+            self.client.get("/api/v1/providers", params={"latitude": 12.9}).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.get(
+                "/api/v1/providers",
+                headers=self.headers["other"],
+                params={"latitude": 12.9},
+            ).status_code,
+            422,
+        )
+        invalid_location = self.client.post(
+            "/api/v1/organization-applications",
+            headers=self.headers["other"],
+            json=self._organization_payload(
+                "Invalid",
+                {"city": "Example City", "latitude": "95", "longitude": "10"},
+            ),
+        )
+        self.assertEqual(invalid_location.status_code, 422)
+        incomplete_location = self.client.post(
+            "/api/v1/organization-applications",
+            headers=self.headers["other"],
+            json=self._organization_payload(
+                "Incomplete",
+                {"city": "Example City", "latitude": "12.5"},
+            ),
+        )
+        self.assertEqual(incomplete_location.status_code, 422)
 
     def test_unverified_provider_cannot_activate_and_cross_tenant_admin_is_hidden(self):
         organization_a, _ = self._submit_and_approve_organization("representative_a", "A")

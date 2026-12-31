@@ -8,7 +8,7 @@ import DoctorDashboard from './pages/DoctorDashboard'
 import LabDashboard from './pages/LabDashboard'
 import AdminDashboard from './pages/AdminDashboard'
 import RegistryWorkspace from './pages/RegistryWorkspace'
-import { keycloak, keycloakEnabled } from './keycloak'
+import { googleEnabled, googleIdpAlias, keycloak, keycloakEnabled } from './keycloak'
 import LoadingSkeleton from './components/LoadingSkeleton'
 
 const ROLE_LABELS = {
@@ -118,7 +118,13 @@ export default function App() {
   }
 
   if (loading) return <main className="app-loading"><LoadingSkeleton cards={3} label="Loading your secure workspace" /></main>
-  if (!token || !user) return <Login onAuthed={handleAuthed} oidc={keycloakEnabled ? keycloak : null} authError={authError} />
+  if (!token || !user) return <Login
+    onAuthed={handleAuthed}
+    oidc={keycloakEnabled ? keycloak : null}
+    googleEnabled={googleEnabled}
+    googleIdpAlias={googleIdpAlias}
+    authError={authError}
+  />
 
   const roleLabel = ROLE_LABELS[user.role] || 'Workspace'
   const isLab = ['lab', 'lab_supervisor', 'lab_technician'].includes(user.role)
