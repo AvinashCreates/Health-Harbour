@@ -71,7 +71,7 @@ export default function RegistryWorkspace({ token, user }) {
       api.registryProviders(token),
       api.myOrganizationApplications(token),
       api.myProviderApplications(token),
-      api.myProviderProfile(token),
+      user.role === 'doctor' ? api.myProviderProfile(token) : Promise.resolve(null),
       api.myProviderAffiliations(token),
       api.managedOrganizations(token),
       ...(user.role === 'admin'

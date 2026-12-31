@@ -2,8 +2,25 @@ const configuredBase = import.meta.env.VITE_API_BASE
 const defaultApiHost = window.location.hostname === 'localhost'
   ? '127.0.0.1'
   : window.location.hostname || '127.0.0.1'
-const API_BASE = (configuredBase || `${window.location.protocol}//${defaultApiHost}:8000`).replace(/\/+$/, '')
+const API_BASE = (configuredBase || `${window.location.protocol}//${defaultApiHost}:8002`).replace(/\/+$/, '')
 const REQUEST_TIMEOUT_MS = 15000
+
+function formatErrorDetail(detail) {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((issue) => {
+      if (!issue || typeof issue !== 'object' || typeof issue.msg !== 'string') return []
+      const location = Array.isArray(issue.loc)
+        ? issue.loc.filter((part) => !['body', 'query', 'path'].includes(part)).join('. ')
+        : ''
+      const label = location.replaceAll('_', ' ').replace(/(^|\.\s+)\w/g, (match) => match.toUpperCase())
+      return [label ? `${label}: ${issue.msg}` : issue.msg]
+    })
+    if (messages.length) return messages.join(' ')
+  }
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string') return detail.message
+  return detail ? JSON.stringify(detail) : ''
+}
 
 async function request(path, { method = 'GET', body, token, headers: extraHeaders = {} } = {}) {
   const headers = { ...extraHeaders }
@@ -24,7 +41,7 @@ async function request(path, { method = 'GET', body, token, headers: extraHeader
     })
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
-      const detail = typeof data.detail === 'string' ? data.detail : data.detail ? JSON.stringify(data.detail) : ''
+      const detail = formatErrorDetail(data.detail)
       throw new Error(detail || `Request failed (${res.status})`)
     }
     if (res.status === 204) return null

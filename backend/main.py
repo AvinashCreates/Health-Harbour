@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -249,10 +249,19 @@ def health_live():
 
 @app.get("/health/ready")
 def readiness(db: Session = Depends(get_db)):
-    components = {"database": False, "fhir": True, "scanner": True, "encryption": True, "fabric": True}
+    components = {
+        "database": False,
+        "database_schema": False,
+        "fhir": True,
+        "scanner": True,
+        "encryption": True,
+        "fabric": True,
+    }
     try:
         db.execute(text("SELECT 1"))
         components["database"] = True
+        existing_tables = set(inspect(db.connection()).get_table_names())
+        components["database_schema"] = set(Base.metadata.tables).issubset(existing_tables)
     except SQLAlchemyError:
         pass
 
