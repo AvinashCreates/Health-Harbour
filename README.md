@@ -11,17 +11,19 @@ templates, and patient-approved referrals to verified providers. Consent
 expiry reminders are generated when the patient loads the alerts inbox; they
 are not scheduled push notifications.
 
-Care coordination includes appointment requests and mutually approved
-rescheduling, patient-submitted medication review flags, and provider-reviewed
-record correction requests. Correction requests never modify the original
-clinical entry. Provider and organization directory profiles include languages,
-services, and descriptive availability; availability is informational and is
-not a live booking slot. The workspace also has English, Spanish, and Hindi
-navigation/glossary options, text/contrast/keyboard/reduced-motion preferences,
-and organization-scoped operational metrics for workflow delays and FHIR sync
-failures. Navigation and the glossary are available in English, Spanish,
-Hindi, Telugu, Malayalam, and Tamil. Clinical data itself remains in its
-source language.
+Care coordination supports appointment requests, decisions, rescheduling, and
+cancellation; patient medication-history review flags; and provider-reviewed
+record-correction requests. Corrections never silently alter the original
+clinical entry. Provider and organization directory profiles include
+specialties, languages, services, and descriptive availability; availability
+is informational and is not a live booking slot. Organization-scoped
+operations dashboards summarize workflow delays, FHIR synchronization
+failures, and service health without exposing patient identifiers.
+
+Navigation and the glossary are available in English, Spanish, Hindi, Telugu,
+Malayalam, and Tamil. Larger text, high contrast, keyboard-first navigation,
+reduced motion, and plain-language glossary preferences are also available.
+Clinical records remain in their source language.
 
 The PostgreSQL-backed Compose deployment and HAPI FHIR R4 startup/database
 schema were verified on the user's Arch Linux machine on 2026-11-25. End-to-end
@@ -346,27 +348,43 @@ remediation, content controls, or end-to-end security review.
 ## Tests
 
 ```bash
-# From the project root, verify both Fabric Go modules.
-(cd fabric/chaincode && go test ./... && go vet ./...)
-(cd fabric/adapter && go test ./... && go vet ./...)
-
+# Backend tests use a disposable, migrated SQLite database. Do not point
+# DATABASE_URL at a demo database or any database containing data to preserve.
 cd backend
-DB_AUTO_CREATE=1 DATABASE_URL=sqlite:///./test.db python test_api.py
-DB_AUTO_CREATE=1 DATABASE_URL=sqlite:///./security-test.db python test_security.py
-python -m unittest test_organization_consent test_integrations test_files test_audit_logger -v
+source .venv/bin/activate
+export DATABASE_URL="sqlite:///./healthharbor-tests.db"
+export AUTH_PROVIDER=local
+export FHIR_MODE=local
+export FABRIC_ENABLED=false
 alembic upgrade head
 alembic check
+python -m unittest discover -s . -p 'test*.py'
 
 cd ../frontend
 npm ci
+npm test
 npm run build
+
+# Optional Fabric Go module checks from the project root.
+cd ..
+(cd fabric/chaincode && go test ./... && go vet ./...)
+(cd fabric/adapter && go test ./... && go vet ./...)
 ```
 
-The application suites cover registration, consent scope and revocation, the
-staged lab workflow, access history, audit tamper detection, and security
-checks. Integration tests use mocks for Keycloak token verification, HAPI
+The backend suite covers authorization, consent, the clinical and laboratory
+workflows, referrals, appointments, medication review, record corrections,
+provider and organization directories, operational metrics, FHIR
+synchronization, files, and security controls. Frontend unit tests cover
+supported-language preferences, navigation translations, and the patient
+glossary. Integration tests use mocks for Keycloak token verification, HAPI
 resource validation/versioning, and Fabric outbox commit behavior; they do not
 replace live interoperability tests.
+
+**Latest local verification (2026-12-31):** 110 backend tests passed with one
+test skipped; all 4 frontend unit tests passed; the Vite production build
+succeeded. The backend run used a freshly migrated, isolated SQLite database
+and local integration modes. These results do not establish live external
+service interoperability or production readiness.
 
 The current-stack k6 runner ramps through 10, 30, and 50 virtual users and
 can include an authenticated, role-appropriate read endpoint. It saves a

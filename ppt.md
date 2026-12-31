@@ -244,6 +244,17 @@ diagram; visually separate clinical data (off-chain) from ledger events.
 - Location-aware provider discovery, facility coordinates, and external map
   links.
 - Short-lived identity QR codes for identity resolution.
+- Patient timeline, in-app access/care alerts, readable PDF and FHIR exports,
+  consent templates, and patient-approved referrals.
+- Appointment requests, mutual rescheduling decisions, and cancellation;
+  medication-history review flags; and provider-reviewed correction requests
+  that do not silently modify clinical records.
+- Provider directory details for specialties, languages, services, and
+  informational availability; organization-scoped operational dashboards for
+  workflow delays, FHIR sync failures, and service health.
+- English, Spanish, Hindi, Telugu, Malayalam, and Tamil navigation/glossary,
+  plus text-size, contrast, keyboard, reduced-motion, and plain-language
+  preferences. Clinical records remain in their source language.
 
 **Important clarification:** QR codes identify a participant; scanning does not
 grant clinical-record access. Location features use browser geolocation,
@@ -335,7 +346,7 @@ they can be claimed as deployed protections.
 | External FHIR service may fail or be unavailable | Use an outbox with stable resource keys, retry state, permanent-failure handling, and reconciliation | Live HAPI CRUD, conformance, references, and recovery still need verification |
 | Ledger availability must not make data appear committed prematurely | Separate audit and Fabric outbox; keep clinical files off-chain | Fabric transaction commit has not been verified in the current evaluation |
 | File confidentiality and malware risks | Private storage abstraction; optional encryption/scanner adapters; explicit processing states | Production KMS, backups, scanner service, retention, and operational controls remain |
-| UI workflows can drift from backend behavior | Role-specific workspaces and state/error handling; QA fixes target real API errors | Current-source Vite production build and full browser acceptance still need Node/npm and test coverage |
+| UI workflows can drift from backend behavior | Role-specific workspaces, patient-focused coordination, language/accessibility preferences, and explicit state/error handling | Build and focused tests pass; broader mobile, accessibility, and user acceptance remain |
 | Environment startup can obscure application health | Local API port documented as 8002; readiness now checks schema as well as connectivity | Recheck readiness in each deployment and migration environment |
 
 ---
@@ -348,15 +359,19 @@ they can be claimed as deployed protections.
   laboratory order, lab acceptance/assignment, specimen, observations, report,
   physician review, prescription, patient history, audit, and FHIR outbox
   state.
-- The repository records **81 relevant backend tests passing with one
-  PostgreSQL-only audit-concurrency test skipped** for the documented
-  end-to-end milestone (2026-11-27).
-- In the subsequent local QA run, the complete backend suite had **98 passed
-  and one PostgreSQL-only test skipped before the final local fixes**.
-- After those local QA fixes, the focused readiness tests passed **3/3**,
-  including missing-schema and initialized-schema behavior.
-- A JavaScript/JSX esbuild bundle check and `git diff --check` passed after the
-  local QA fixes.
+- Synthetic tests also cover referrals, notifications, appointments,
+  medication review, record-correction workflows, directory profiles, and
+  organization-scoped operational metrics.
+- On 2026-12-31, the complete backend suite passed **110 tests**, with **one
+  test skipped**. The run used a freshly migrated, isolated SQLite database
+  and local integration modes.
+- The frontend's **4 language/preference unit tests passed**, including the
+  Telugu, Malayalam, and Tamil navigation/glossary entries; the current Vite
+  production build also succeeded.
+- Browser smoke checks exercised patient appointment submission, the provider
+  operations dashboard, translated navigation/glossary, and preference
+  persistence. These are targeted checks, not a full usability or accessibility
+  study.
 
 ### Partial external-service evidence
 
@@ -388,8 +403,9 @@ benefit.
   utilization, or ledger-overhead measurement is recorded.
 - **Security assessment:** automated tests are not a penetration test; ZAP has
   not been run on the current deployment.
-- **Frontend:** a full current-source Vite production build and browser
-  acceptance remain outstanding; the current QA environment lacked Node/npm.
+- **Frontend:** the current production build and focused language/preference
+  tests pass. Broad mobile, screen-reader, keyboard-only, and accessibility
+  acceptance across all workflows remains outstanding.
 - **Data and governance:** test workflows use synthetic data. Provider and
   organization review is a prototype workflow and does not independently
   validate credentials with an authoritative registry.
@@ -452,7 +468,8 @@ server-enforced authorization**.
    realm.
 3. Deploy an isolated Fabric test network and independently confirm transaction
    commits and payload privacy.
-4. Run current-source frontend build and browser acceptance tests.
+4. Expand browser acceptance to cover mobile layouts, keyboard-only use,
+   screen readers, accessibility preferences, and all major workflows.
 5. Test PostgreSQL migrations, concurrency, backup/restore, and readiness using
    a disposable deployment.
 6. Conduct controlled ZAP and k6 evaluations; report metrics, not estimates.
